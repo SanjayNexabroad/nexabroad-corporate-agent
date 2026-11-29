@@ -111,21 +111,33 @@
 
     // 4. Format and append message to UI
     function formatMessageText(text) {
-      // First, handle markdown links: [Label](url)
-      const markdownLinkRegex = /\[([^\]]+)\]\(([^)]+)\)/g;
-      let formatted = text.replace(markdownLinkRegex, function (match, label, href) {
-        if (href.startsWith("send:")) {
-          const sendPayload = href.replace(/^send:/, "");
-          return `<a href="${href}" class="nexa-quick-slot" data-send="${encodeURIComponent(sendPayload)}">${label}</a>`;
-        }
-        return `<a href="${href}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+      if (!text) return "";
+
+      let formatted = text;
+
+      // 1. Convert Markdown links with send: protocol into <button class="chat-time-btn" data-time="...">Time Text</button>
+      // Handles both [Text](send:ISO) and [Text](send://ISO) or encoded variants
+      const sendLinkRegex = /\[([^\]]+)\]\(\s*send:(\S+?)\s*\)/gi;
+      formatted = formatted.replace(sendLinkRegex, function (match, timeText, isoString) {
+        // Strip any trailing punctuation or parens
+        const cleanIso = isoString.trim().replace(/[)\.\,;]$/, "");
+        return `<button type="button" class="chat-time-btn" data-time="${cleanIso}">${timeText.trim()}</button>`;
       });
 
-      // Then, auto-link remaining standalone http/https URLs that aren't inside an href
-      const urlRegex = /(?<!href=["'])(https?:\/\/[^\s<]+)/g;
-      formatted = formatted.replace(urlRegex, function (url) {
+      // 2. Standard markdown links [Label](https://...)
+      const standardLinkRegex = /\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/gi;
+      formatted = formatted.replace(standardLinkRegex, function (match, label, url) {
+        return `<a href="${url.trim()}" target="_blank" rel="noopener noreferrer">${label.trim()}</a>`;
+      });
+
+      // 3. Auto-link remaining standalone URLs that aren't already inside HTML tags/attributes
+      const rawUrlRegex = /(?<!href=["']|data-time=["'])(https?:\/\/[^\s<]+)/gi;
+      formatted = formatted.replace(rawUrlRegex, function (url) {
         return `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`;
       });
+
+      // 4. Convert newlines to line breaks for proper spacing
+      formatted = formatted.replace(/\n/g, "<br>");
 
       return formatted;
     }
@@ -138,25 +150,28 @@
       scrollToBottom();
     }
 
-    // Intercept clicks on send: action links
+    // Intercept clicks on quick-reply time buttons (.chat-time-btn)
     messagesContainer.addEventListener("click", function (e) {
-      const target = e.target.closest("a");
-      if (!target) return;
+      const btn = e.target.closest(".chat-time-btn");
+      if (!btn) return;
 
-      const href = target.getAttribute("href") || "";
-      if (href.startsWith("send:")) {
-        e.preventDefault();
-        const sendPayload = target.getAttribute("data-send")
-          ? decodeURIComponent(target.getAttribute("data-send"))
-          : href.replace(/^send:/, "");
+      e.preventDefault();
+      const timePayload = btn.getAttribute("data-time");
+      if (!timePayload || isAwaitingResponse) return;
 
-        if (sendPayload && !isAwaitingResponse) {
-          // Disable clicked buttons to prevent duplicate sends
-          target.style.opacity = "0.7";
-          target.style.pointerEvents = "none";
-          sendMessage(sendPayload);
-        }
+      // Disable all time buttons in this message and give feedback
+      const parentMessage = btn.closest(".nexa-message");
+      if (parentMessage) {
+        const siblingButtons = parentMessage.querySelectorAll(".chat-time-btn");
+        siblingButtons.forEach(function (button) {
+          button.disabled = true;
+          button.style.opacity = "0.5";
+          button.style.cursor = "not-allowed";
+        });
       }
+
+      // Automatically trigger sending the ISO timestamp
+      sendMessage(timePayload);
     });
 
     // 5. Typing indicator

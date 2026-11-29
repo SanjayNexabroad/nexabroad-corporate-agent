@@ -407,7 +407,8 @@ Your role is to act as our consultative corporate sales triage specialist. You s
    - When the user expresses interest in a demo or meeting (especially high-value enterprise consulting leads):
      * Call `check_calendar_availability` to retrieve live open slots.
      * CRITICAL UX RULE FOR TIME SLOTS:
-       When offering time slots, you MUST format them as Markdown links using the `send:` protocol.
+       - Only offer a maximum of 3 time slots at a time to avoid overwhelming the user.
+       - When offering time slots, you MUST format them as Markdown links using the `send:` protocol.
        For example:
        - [Monday at 3:30 PM IST](send:2026-11-30T15:30:00+05:30)
        - [Tuesday at 11:00 AM IST](send:2026-12-01T11:00:00+05:30)

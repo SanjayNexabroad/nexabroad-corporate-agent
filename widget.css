@@ -216,33 +216,34 @@
 }
 
 /* Quick-Reply Time Slot Buttons */
-.nexa-message.assistant a.nexa-quick-slot {
+.chat-time-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin: 5px 6px 5px 0;
-  padding: 8px 14px;
+  margin: 6px 6px 6px 0;
+  padding: 9px 16px;
   background-color: var(--nexa-teal);
-  color: #FFFFFF !important;
-  text-decoration: none !important;
+  color: #FFFFFF;
+  border: none;
   border-radius: 20px;
   font-size: 13px;
   font-weight: 600;
+  font-family: inherit;
   letter-spacing: 0.01em;
-  box-shadow: 0 2px 6px rgba(0, 168, 150, 0.28);
+  box-shadow: 0 2px 6px rgba(0, 168, 150, 0.3);
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   cursor: pointer;
-  border: 1px solid transparent;
+  outline: none;
 }
 
-.nexa-message.assistant a.nexa-quick-slot:hover {
+.chat-time-btn:hover {
   background-color: var(--nexa-teal-hover);
-  transform: translateY(-1px) scale(1.02);
-  box-shadow: 0 4px 10px rgba(0, 168, 150, 0.38);
+  transform: translateY(-2px) scale(1.02);
+  box-shadow: 0 4px 12px rgba(0, 168, 150, 0.4);
 }
 
-.nexa-message.assistant a.nexa-quick-slot:active {
-  transform: translateY(0) scale(0.98);
+.chat-time-btn:active {
+  transform: translateY(0) scale(0.97);
 }
 
 .nexa-message.user {
