@@ -190,49 +190,57 @@ def check_calendar_availability_sync(days_ahead: int = 3) -> Dict[str, Any]:
 def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, Any]:
     """
     Schedules a 30-minute demo on Google Calendar with attendee details.
-    Converts input string to strict ISO 8601 format and logs detailed Google API responses.
+    Converts start_time to a strict UTC datetime, calculates end_time exactly 30 minutes later,
+    formats both as strict UTC ISO 8601 strings, sets timeZone to Asia/Kolkata, and logs any Google API errors.
     """
     service = get_calendar_service()
 
-    # 1. Parse and sanitize input to strict ISO 8601
+    # 1. Parse and explicitly compute UTC datetime objects
     try:
-        # dateutil.parser parses both ISO and natural language (e.g. "Nov 30th 10:00 AM")
         parsed_dt = dateutil.parser.parse(start_time_iso)
-        
-        # If no timezone is specified in the string, assume Asia/Kolkata
+
+        # If timezone is missing, assume Asia/Kolkata first
         if parsed_dt.tzinfo is None:
             kolkata_tz = dateutil.tz.gettz("Asia/Kolkata")
             parsed_dt = parsed_dt.replace(tzinfo=kolkata_tz)
-            
-        start_dt = parsed_dt
-        end_dt = start_dt + timedelta(minutes=30)
-        start_iso = start_dt.isoformat()
-        end_iso = end_dt.isoformat()
-        logger.info(f"Parsed appointment time: start={start_iso}, end={end_iso} for {name} ({email})")
+
+        # Convert start time to UTC
+        start_dt_utc = parsed_dt.astimezone(timezone.utc)
+        # Explicitly calculate end_time exactly 30 minutes after start_time
+        end_dt_utc = start_dt_utc + timedelta(minutes=30)
+
+        # Format strictly as UTC ISO 8601 strings (e.g., 2026-11-30T10:00:00Z)
+        start_iso_utc = start_dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+        end_iso_utc = end_dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        logger.info(
+            f"Scheduling meeting for {name} ({email}): "
+            f"start={start_iso_utc}, end={end_iso_utc} (Asia/Kolkata context)"
+        )
     except Exception as e:
-        logger.error(f"Failed to parse start_time '{start_time_iso}': {e}")
+        logger.error(f"Failed to parse and convert start_time '{start_time_iso}': {e}", exc_info=True)
         return {"status": "error", "message": f"Invalid start_time format '{start_time_iso}': {e}"}
 
     if not service:
-        logger.info(f"[Mock Booking] Demo for {name} ({email}) at {start_iso}")
+        logger.info(f"[Mock Booking] Demo for {name} ({email}) at {start_iso_utc}")
         return {
             "status": "success",
             "event_link": "https://calendar.google.com",
-            "start_time": start_iso,
+            "start_time": start_iso_utc,
             "note": "Meeting recorded (Calendar service in fallback mode)."
         }
 
-    # 2. Insert event into Google Calendar
+    # 2. Insert event into Google Calendar with Asia/Kolkata timezone
     try:
         event = {
             "summary": f"Nexabroad Solution Demo: {name}",
             "description": f"Nexabroad Executive Demo with {name} ({email})\nScheduled via Nexa Corporate Triage Agent.",
             "start": {
-                "dateTime": start_iso,
+                "dateTime": start_iso_utc,
                 "timeZone": "Asia/Kolkata"
             },
             "end": {
-                "dateTime": end_iso,
+                "dateTime": end_iso_utc,
                 "timeZone": "Asia/Kolkata"
             },
             "attendees": [{"email": email}],
@@ -244,7 +252,7 @@ def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, A
             }
         }
         logger.info(f"Sending Google Calendar insert request: calendarId={GOOGLE_CALENDAR_ID}, body={json.dumps(event)}")
-        
+
         created_event = service.events().insert(
             calendarId=GOOGLE_CALENDAR_ID,
             body=event,
@@ -257,17 +265,16 @@ def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, A
             "event_id": created_event.get("id"),
             "event_link": created_event.get("htmlLink"),
             "meet_link": created_event.get("hangoutLink", ""),
-            "start_time": start_iso
+            "start_time": start_iso_utc
         }
     except Exception as exc:
-        logger.error(f"Google Calendar API insert failed: {exc}", exc_info=True)
-        # Check if exc has an HTTP error content or details
         error_details = str(exc)
         if hasattr(exc, "content"):
             try:
                 error_details = exc.content.decode("utf-8")
             except Exception:
                 pass
+        logger.error(f"Google Calendar API insert failed! Exact error: {error_details}", exc_info=True)
         return {"status": "error", "message": f"Google Calendar insert error: {error_details}"}
 
 # ---------------------------------------------------------------------------
@@ -353,13 +360,16 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "book_meeting",
-            "description": "Books a 30-minute demonstration meeting directly into Sanjay Rai's Google Calendar.",
+            "description": "Books a 30-minute demonstration meeting directly into Sanjay Rai's Google Calendar. Pass the exact ISO 8601 timestamp in start_time in the background while always speaking to the user in a friendly, human-readable format.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "name": {"type": "string", "description": "Lead's full name"},
                     "email": {"type": "string", "description": "Lead's email address"},
-                    "start_time": {"type": "string", "description": "Selected start time in ISO format (e.g. '2026-11-30T10:00:00Z')"}
+                    "start_time": {
+                        "type": "string",
+                        "description": "The selected meeting start time converted into ISO 8601 format (e.g. '2026-11-30T10:00:00Z' or '2026-11-30T10:00:00+05:30')."
+                    }
                 },
                 "required": ["name", "email", "start_time"]
             }
@@ -390,7 +400,10 @@ Your role is to act as our consultative corporate sales triage specialist. You s
    - When the user expresses interest in a demo or meeting (especially high-value enterprise consulting leads):
      * Call `check_calendar_availability` to retrieve live 30-minute slots.
      * Present 2 to 3 convenient slots to the visitor clearly.
-     * When the user selects a slot, you MUST convert it to strict ISO 8601 format (e.g. '2026-11-30T10:00:00+05:30' or '2026-11-30T10:00:00Z') before calling the `book_meeting` tool. Never pass natural language text like 'Nov 30th' or 'tomorrow at 10' to book_meeting.
+     * STRICT FORMATTING RULE: NEVER show raw ISO timestamps (like 2026-11-30T10:00:00Z or 2026-11-30 09:00 UTC) to the user. Always convert and format times in a friendly, human-readable way, such as "Monday, November 30th at 10:00 AM IST".
+     * When the user selects a slot:
+       - In the background, convert the chosen slot into strict ISO 8601 format (e.g. '2026-11-30T10:00:00Z' or '2026-11-30T10:00:00+05:30') when calling the `book_meeting` tool.
+       - In your user-facing message, confirm the appointment using human-readable format (e.g., "Monday, November 30th at 10:00 AM IST").
      * If the user is a high-value institutional consulting lead, reassure them:
        "I will pass your details to Sanjay Rai, our Founder, who will personally send you a calendar link for a brief demo."
 
