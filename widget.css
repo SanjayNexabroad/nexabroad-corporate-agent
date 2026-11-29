@@ -215,17 +215,17 @@
   font-weight: 500;
 }
 
-/* Quick-Reply Time Slot Buttons */
+/* Quick-Reply Time Slot Buttons (Teal Pill Button) */
 .chat-time-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   margin: 6px 6px 6px 0;
-  padding: 9px 16px;
-  background-color: var(--nexa-teal);
+  padding: 8px 16px;
+  background-color: var(--nexa-teal); /* Nexabroad Teal: #00A896 */
   color: #FFFFFF;
   border: none;
-  border-radius: 20px;
+  border-radius: 9999px; /* Pill Shape */
   font-size: 13px;
   font-weight: 600;
   font-family: inherit;
@@ -234,16 +234,24 @@
   transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   cursor: pointer;
   outline: none;
+  user-select: none;
 }
 
 .chat-time-btn:hover {
-  background-color: var(--nexa-teal-hover);
+  background-color: var(--nexa-teal-hover); /* #028e7e */
   transform: translateY(-2px) scale(1.02);
   box-shadow: 0 4px 12px rgba(0, 168, 150, 0.4);
 }
 
 .chat-time-btn:active {
   transform: translateY(0) scale(0.97);
+}
+
+.chat-time-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
 }
 
 .nexa-message.user {

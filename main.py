@@ -190,16 +190,16 @@ def check_calendar_availability_sync(days_ahead: int = 3) -> Dict[str, Any]:
 def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, Any]:
     """
     Schedules a 30-minute demo on Google Calendar with attendee details.
-    Parses start_time_iso using datetime.fromisoformat() (with dateutil fallback),
-    calculates end_time by adding 30 minutes, formats both back to ISO 8601,
-    and creates the Google Calendar event with timeZone set to Asia/Kolkata.
+    Parses start_time_iso using datetime.fromisoformat(), adds 30 minutes to create end_time,
+    formats both as strict UTC ISO 8601 strings, sets timeZone to 'Asia/Kolkata',
+    and logs the exact Google API error if it fails.
     """
     service = get_calendar_service()
 
-    # 1. Parse start_time_iso using datetime.fromisoformat()
+    # 1. Parse start_time_iso using datetime.fromisoformat() and convert to strict UTC ISO 8601
     try:
-        # Standardize 'Z' to '+00:00' for Python fromisoformat compatibility if needed
         clean_iso = start_time_iso.strip()
+        # Handle trailing Z for fromisoformat compatibility
         if clean_iso.endswith("Z"):
             clean_iso = clean_iso[:-1] + "+00:00"
 
@@ -208,46 +208,48 @@ def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, A
         except Exception:
             start_dt = dateutil.parser.parse(clean_iso)
 
-        # If naive (no tzinfo), attach Asia/Kolkata
+        # If naive (no timezone attached), assume Asia/Kolkata first
         if start_dt.tzinfo is None:
             kolkata_tz = dateutil.tz.gettz("Asia/Kolkata")
             start_dt = start_dt.replace(tzinfo=kolkata_tz)
 
-        # Explicitly calculate end_time by adding 30 minutes
-        end_dt = start_dt + timedelta(minutes=30)
+        # Convert start time to UTC
+        start_dt_utc = start_dt.astimezone(timezone.utc)
+        # Add 30 minutes to create the end_time in UTC
+        end_dt_utc = start_dt_utc + timedelta(minutes=30)
 
-        # Format both back to ISO 8601 strings
-        start_iso_formatted = start_dt.isoformat()
-        end_iso_formatted = end_dt.isoformat()
+        # Format both as strict UTC ISO 8601 strings (e.g., 2026-11-30T09:00:00Z)
+        start_iso_utc = start_dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+        end_iso_utc = end_dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
 
         logger.info(
-            f"Scheduling meeting for {name} ({email}): "
-            f"start={start_iso_formatted}, end={end_iso_formatted}"
+            f"Scheduling demo for {name} ({email}): "
+            f"start={start_iso_utc}, end={end_iso_utc}"
         )
     except Exception as e:
         logger.error(f"Failed to parse and convert start_time_iso '{start_time_iso}': {e}", exc_info=True)
         return {"status": "error", "message": f"Invalid start_time_iso format '{start_time_iso}': {e}"}
 
     if not service:
-        logger.info(f"[Mock Booking] Demo for {name} ({email}) at {start_iso_formatted}")
+        logger.info(f"[Mock Booking] Demo for {name} ({email}) at {start_iso_utc}")
         return {
             "status": "success",
             "event_link": "https://calendar.google.com",
-            "start_time": start_iso_formatted,
+            "start_time": start_iso_utc,
             "note": "Meeting recorded (Calendar service in fallback mode)."
         }
 
-    # 2. Insert event into Google Calendar with Asia/Kolkata timezone
+    # 2. Insert event into Google Calendar with strict UTC ISO strings and Asia/Kolkata timeZone
     try:
         event = {
             "summary": f"Nexabroad Solution Demo: {name}",
             "description": f"Nexabroad Executive Demo with {name} ({email})\nScheduled via Nexa Corporate Triage Agent.",
             "start": {
-                "dateTime": start_iso_formatted,
+                "dateTime": start_iso_utc,
                 "timeZone": "Asia/Kolkata"
             },
             "end": {
-                "dateTime": end_iso_formatted,
+                "dateTime": end_iso_utc,
                 "timeZone": "Asia/Kolkata"
             },
             "attendees": [{"email": email}],
@@ -272,7 +274,7 @@ def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, A
             "event_id": created_event.get("id"),
             "event_link": created_event.get("htmlLink"),
             "meet_link": created_event.get("hangoutLink", ""),
-            "start_time": start_iso_formatted
+            "start_time": start_iso_utc
         }
     except Exception as exc:
         error_details = str(exc)
@@ -281,7 +283,7 @@ def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, A
                 error_details = exc.content.decode("utf-8")
             except Exception:
                 pass
-        logger.error(f"Google Calendar API insert failed! Exact error: {error_details}", exc_info=True)
+        logger.error(f"Google Calendar API insert failed! Exact error from Google: {error_details}", exc_info=True)
         return {"status": "error", "message": f"Google Calendar insert error: {error_details}"}
 
 # ---------------------------------------------------------------------------

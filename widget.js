@@ -116,11 +116,10 @@
       let formatted = text;
 
       // 1. Convert Markdown links with send: protocol into <button class="chat-time-btn" data-time="...">Time Text</button>
-      // Handles both [Text](send:ISO) and [Text](send://ISO) or encoded variants
-      const sendLinkRegex = /\[([^\]]+)\]\(\s*send:(\S+?)\s*\)/gi;
+      // Matches both [Time Text](send:ISO_String) and [Time Text](send://ISO_String)
+      const sendLinkRegex = /\[([^\]]+)\]\(\s*send:?\/?\/?([^)]+)\)/gi;
       formatted = formatted.replace(sendLinkRegex, function (match, timeText, isoString) {
-        // Strip any trailing punctuation or parens
-        const cleanIso = isoString.trim().replace(/[)\.\,;]$/, "");
+        const cleanIso = isoString.trim();
         return `<button type="button" class="chat-time-btn" data-time="${cleanIso}">${timeText.trim()}</button>`;
       });
 
@@ -159,7 +158,10 @@
       const timePayload = btn.getAttribute("data-time");
       if (!timePayload || isAwaitingResponse) return;
 
-      // Disable all time buttons in this message and give feedback
+      // Disable button immediately so it cannot be double-clicked
+      btn.disabled = true;
+
+      // Also disable sibling buttons in this message
       const parentMessage = btn.closest(".nexa-message");
       if (parentMessage) {
         const siblingButtons = parentMessage.querySelectorAll(".chat-time-btn");
@@ -170,7 +172,7 @@
         });
       }
 
-      // Automatically trigger sending the ISO timestamp
+      // Automatically trigger sending only the data-time value
       sendMessage(timePayload);
     });
 
