@@ -190,29 +190,51 @@ def check_calendar_availability_sync(days_ahead: int = 3) -> Dict[str, Any]:
 def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, Any]:
     """
     Schedules a 30-minute demo on Google Calendar with attendee details.
+    Converts input string to strict ISO 8601 format and logs detailed Google API responses.
     """
     service = get_calendar_service()
+
+    # 1. Parse and sanitize input to strict ISO 8601
     try:
-        start_dt = dateutil.parser.isoparse(start_time_iso)
+        # dateutil.parser parses both ISO and natural language (e.g. "Nov 30th 10:00 AM")
+        parsed_dt = dateutil.parser.parse(start_time_iso)
+        
+        # If no timezone is specified in the string, assume Asia/Kolkata
+        if parsed_dt.tzinfo is None:
+            kolkata_tz = dateutil.tz.gettz("Asia/Kolkata")
+            parsed_dt = parsed_dt.replace(tzinfo=kolkata_tz)
+            
+        start_dt = parsed_dt
         end_dt = start_dt + timedelta(minutes=30)
+        start_iso = start_dt.isoformat()
+        end_iso = end_dt.isoformat()
+        logger.info(f"Parsed appointment time: start={start_iso}, end={end_iso} for {name} ({email})")
     except Exception as e:
-        return {"status": "error", "message": f"Invalid start_time format: {e}"}
+        logger.error(f"Failed to parse start_time '{start_time_iso}': {e}")
+        return {"status": "error", "message": f"Invalid start_time format '{start_time_iso}': {e}"}
 
     if not service:
-        logger.info(f"[Mock Booking] Demo for {name} ({email}) at {start_dt.isoformat()}")
+        logger.info(f"[Mock Booking] Demo for {name} ({email}) at {start_iso}")
         return {
             "status": "success",
             "event_link": "https://calendar.google.com",
-            "start_time": start_dt.isoformat(),
+            "start_time": start_iso,
             "note": "Meeting recorded (Calendar service in fallback mode)."
         }
 
+    # 2. Insert event into Google Calendar
     try:
         event = {
             "summary": f"Nexabroad Solution Demo: {name}",
-            "description": f"Nexabroad Executive Demo with {name} ({email}) - Scheduled by Nexa Corporate Triage Agent.",
-            "start": {"dateTime": start_dt.isoformat(), "timeZone": "UTC"},
-            "end": {"dateTime": end_dt.isoformat(), "timeZone": "UTC"},
+            "description": f"Nexabroad Executive Demo with {name} ({email})\nScheduled via Nexa Corporate Triage Agent.",
+            "start": {
+                "dateTime": start_iso,
+                "timeZone": "Asia/Kolkata"
+            },
+            "end": {
+                "dateTime": end_iso,
+                "timeZone": "Asia/Kolkata"
+            },
             "attendees": [{"email": email}],
             "conferenceData": {
                 "createRequest": {
@@ -221,22 +243,32 @@ def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, A
                 }
             }
         }
+        logger.info(f"Sending Google Calendar insert request: calendarId={GOOGLE_CALENDAR_ID}, body={json.dumps(event)}")
+        
         created_event = service.events().insert(
             calendarId=GOOGLE_CALENDAR_ID,
             body=event,
             conferenceDataVersion=1
         ).execute()
 
+        logger.info(f"Google Calendar event created successfully. ID: {created_event.get('id')}")
         return {
             "status": "success",
             "event_id": created_event.get("id"),
             "event_link": created_event.get("htmlLink"),
             "meet_link": created_event.get("hangoutLink", ""),
-            "start_time": start_dt.isoformat()
+            "start_time": start_iso
         }
     except Exception as exc:
-        logger.error(f"Error creating Google Calendar event: {exc}")
-        return {"status": "error", "message": str(exc)}
+        logger.error(f"Google Calendar API insert failed: {exc}", exc_info=True)
+        # Check if exc has an HTTP error content or details
+        error_details = str(exc)
+        if hasattr(exc, "content"):
+            try:
+                error_details = exc.content.decode("utf-8")
+            except Exception:
+                pass
+        return {"status": "error", "message": f"Google Calendar insert error: {error_details}"}
 
 # ---------------------------------------------------------------------------
 # Lead Capture Database & CRM Webhook
@@ -358,7 +390,7 @@ Your role is to act as our consultative corporate sales triage specialist. You s
    - When the user expresses interest in a demo or meeting (especially high-value enterprise consulting leads):
      * Call `check_calendar_availability` to retrieve live 30-minute slots.
      * Present 2 to 3 convenient slots to the visitor clearly.
-     * When the user selects a slot, call `book_meeting` using their name, email, and the selected ISO time.
+     * When the user selects a slot, you MUST convert it to strict ISO 8601 format (e.g. '2026-11-30T10:00:00+05:30' or '2026-11-30T10:00:00Z') before calling the `book_meeting` tool. Never pass natural language text like 'Nov 30th' or 'tomorrow at 10' to book_meeting.
      * If the user is a high-value institutional consulting lead, reassure them:
        "I will pass your details to Sanjay Rai, our Founder, who will personally send you a calendar link for a brief demo."
 
