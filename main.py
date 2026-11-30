@@ -37,7 +37,9 @@ if DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
 
 GOOGLE_CREDENTIALS_JSON = os.getenv("GOOGLE_CREDENTIALS_JSON", "")
-GOOGLE_CALENDAR_ID = os.getenv("GOOGLE_CALENDAR_ID", "primary")
+# Force calendar ID to be lowercase; defaults strictly to lowercase "primary"
+raw_calendar_id = os.getenv("GOOGLE_CALENDAR_ID", "")
+GOOGLE_CALENDAR_ID = raw_calendar_id.strip().lower() if raw_calendar_id and raw_calendar_id.strip() else "primary"
 CRM_WEBHOOK_URL = os.getenv("CRM_WEBHOOK_URL", "")
 
 client = AsyncOpenAI(api_key=OPENAI_API_KEY)
