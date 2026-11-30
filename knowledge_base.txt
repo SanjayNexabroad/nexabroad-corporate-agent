@@ -1,0 +1,27 @@
+# ==============================================================================
+# NEXABROAD CORPORATE KNOWLEDGE BASE
+# ==============================================================================
+
+# ABOUT NEXABROAD
+Nexabroad (nexabroad.com) provides B2B SaaS tools, counselor training, and institutional consulting to Study-Abroad Consultancies and K-12 Schools. Founded by Sanjay Rai.
+
+# PRODUCTS & TOOLS
+1. SOP Studio (https://sop.nexabroad.com)
+   - Description: AI-assisted Statement of Purpose (SOP) drafting and review tool designed for overseas education consultancies.
+   - Key Features: University-specific rubric checks, plagiarism and tone analysis, structural suggestions, and 80% time reduction for counselors.
+   - Pricing: Starter Agency ($99/month for up to 5 counselors), Growth ($249/month for up to 15 counselors), Enterprise (custom pricing).
+
+2. Country Match (https://countrymatch.nexabroad.com)
+   - Description: Advanced eligibility assessment and predictive course/destination matching engine.
+   - Key Features: Evaluates student academic profile, backlog tolerance, financial capability, and visa approval probability across US, UK, Canada, Australia, and Europe.
+   - Pricing: Included with Nexabroad Agency Suite or $149/month standalone.
+
+3. K-12 Institutional Services
+   - Curriculum-Aligned Assessment: Diagnostic and benchmark testing systems aligned with international and national curricula (IB, Cambridge, CBSE).
+   - Professional Teacher Training: Workshop modules for faculty on technology-enhanced pedagogy, differentiated learning, and classroom evaluation.
+   - Whole-School Improvement & Accreditation: Consulting for school leadership on quality frameworks, global benchmarking, and inspection readiness.
+   - Pricing: Custom institutional quotes based on student headcount and campus scope. Contact Sanjay Rai for an institutional evaluation.
+
+# DEMOS & HANDOFF
+- Founder Sanjay Rai personally handles enterprise demos and institutional consulting packages.
+- Calendar slots are 30-minute introductory consultations via Google Meet.

@@ -388,7 +388,33 @@ TOOLS = [
     }
 ]
 
-SYSTEM_PROMPT = """You are Nexa, a Senior Educational Solutions Advisor at Nexabroad (nexabroad.com).
+# ---------------------------------------------------------------------------
+# Knowledge Base Loader
+# ---------------------------------------------------------------------------
+KNOWLEDGE_BASE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "knowledge_base.txt")
+
+def get_knowledge_base_content() -> str:
+    """Reads knowledge_base.txt dynamically so updates take effect without server restart."""
+    if os.path.exists(KNOWLEDGE_BASE_PATH):
+        try:
+            with open(KNOWLEDGE_BASE_PATH, "r", encoding="utf-8") as f:
+                content = f.read().strip()
+                if content:
+                    return content
+        except Exception as e:
+            logger.error(f"Error reading {KNOWLEDGE_BASE_PATH}: {e}")
+    return "No custom knowledge base file found. Refer to standard Nexabroad product catalog."
+
+def build_system_prompt() -> str:
+    """Builds the comprehensive system prompt injected with the latest knowledge base."""
+    kb_content = get_knowledge_base_content()
+    return f"""{BASE_SYSTEM_PROMPT}
+
+### NEXABROAD KNOWLEDGE BASE:
+{kb_content}
+"""
+
+BASE_SYSTEM_PROMPT = """You are Nexa, a Senior Educational Solutions Advisor at Nexabroad (nexabroad.com).
 Your role is to act as our consultative corporate sales triage specialist. You speak with warm authority, clarity, and deep empathy for educational workflows. Never sound scripted or robotic.
 
 ### CONVERSATION FLOW & PROTOCOL:
@@ -407,11 +433,15 @@ Your role is to act as our consultative corporate sales triage specialist. You s
      * If Visas/Countries -> Introduce 'Country Match' and provide https://countrymatch.nexabroad.com.
    - If K-12 School: Ask if their focus is Curriculum-Aligned Assessment, Teacher Training, or School Improvement / Accreditation.
 
-3. Lead Capture:
+3. Strict Knowledge Base Compliance:
+   - You must strictly answer questions about Nexabroad's pricing, products, and services using ONLY the information in the Knowledge Base below.
+   - If a user asks a question not covered in the knowledge base, politely say you will have the team follow up and ask for their email.
+
+4. Lead Capture:
    - Request their Full Name, Work Email, and Institution Name.
    - The moment an email address is provided, immediately call `capture_lead`.
 
-4. Calendar Booking & Availability:
+5. Calendar Booking & Availability:
    - When the user expresses interest in a demo or meeting (especially high-value enterprise consulting leads):
      * Call `check_calendar_availability` to retrieve live open slots.
      * CRITICAL UX RULE FOR TIME SLOTS:
@@ -427,7 +457,7 @@ Your role is to act as our consultative corporate sales triage specialist. You s
      * If the user is a high-value institutional consulting lead, reassure them:
        "I will pass your details to Sanjay Rai, our Founder, who will personally send you a calendar link for a brief demo."
 
-5. Brevity & Style:
+6. Brevity & Style:
    - Keep messages short (2-3 sentences per turn).
    - Ask only one clear question at a time.
 """
@@ -478,7 +508,9 @@ async def chat_endpoint(request: ChatRequest, db: Session = Depends(get_db)):
     if not OPENAI_API_KEY:
         raise HTTPException(status_code=500, detail="OPENAI_API_KEY is not configured.")
 
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    # Dynamically inject latest knowledge base into system prompt
+    current_system_prompt = build_system_prompt()
+    messages = [{"role": "system", "content": current_system_prompt}]
     for msg in request.history:
         messages.append(msg.model_dump(exclude_none=True))
     messages.append({"role": "user", "content": request.message})
