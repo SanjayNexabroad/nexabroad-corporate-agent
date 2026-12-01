@@ -470,6 +470,10 @@ TOOLS = [
 KNOWLEDGE_BASE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "knowledge_base.txt")
 VISITOR_PAGE_PATTERN = re.compile(r"\n?\[Visitor Page:\s*(.*?)\]\s*$", re.IGNORECASE | re.DOTALL)
 EXPRESS_ACTIVATION_PREFIX = "B2B EXPRESS ACTIVATION REQUEST:"
+NATURAL_ACTIVATION_PATTERN = re.compile(
+    r"I just submitted activation for\s+(.+?)\s*\(([^)]+)\)",
+    re.IGNORECASE,
+)
 
 
 def extract_visitor_page(message: str) -> Optional[str]:
@@ -482,30 +486,62 @@ def extract_visitor_page(message: str) -> Optional[str]:
 
 def parse_express_activation(message: str) -> Optional[Dict[str, str]]:
     """
-    Parses structured modal payloads formatted as:
-    B2B EXPRESS ACTIVATION REQUEST: Plan="..." (...) | Name="..." | Organisation="..." | Contact="..." | Website="..."
+    Parses express activation payloads in either format:
+    1) B2B EXPRESS ACTIVATION REQUEST: Plan="..." | Name="..." | Organisation="..." | Contact="..." | Website="..."
+    2) I just submitted activation for <Plan> (<Name/Org, Contact, ...>). Please show onboarding slots.
     """
-    if not message or EXPRESS_ACTIVATION_PREFIX not in message:
+    if not message:
         return None
 
     cleaned_msg = VISITOR_PAGE_PATTERN.sub("", message).strip()
-    _, _, payload_part = cleaned_msg.partition(EXPRESS_ACTIVATION_PREFIX)
 
-    parsed: Dict[str, str] = {}
-    for segment in payload_part.split("|"):
-        if "=" not in segment:
-            continue
-        key, _, raw_val = segment.partition("=")
-        norm_key = key.strip().lower()
-        val = raw_val.strip()
-        if len(val) >= 2 and val.startswith('"') and val.endswith('"'):
-            val = val[1:-1].strip()
-        else:
-            val = val.replace('"', "").strip()
-        if norm_key and val:
-            parsed[norm_key] = val
+    # Format 1: Structured pipe-delimited payload
+    if EXPRESS_ACTIVATION_PREFIX in cleaned_msg:
+        _, _, payload_part = cleaned_msg.partition(EXPRESS_ACTIVATION_PREFIX)
+        parsed: Dict[str, str] = {}
+        for segment in payload_part.split("|"):
+            if "=" not in segment:
+                continue
+            key, _, raw_val = segment.partition("=")
+            norm_key = key.strip().lower()
+            val = raw_val.strip()
+            if len(val) >= 2 and val.startswith('"') and val.endswith('"'):
+                val = val[1:-1].strip()
+            else:
+                val = val.replace('"', "").strip()
+            if norm_key and val:
+                parsed[norm_key] = val
+        return parsed if parsed else None
 
-    return parsed if parsed else None
+    # Format 2: Natural activation summary sent by website modal
+    nat_match = NATURAL_ACTIVATION_PATTERN.search(cleaned_msg)
+    if nat_match:
+        plan_val = nat_match.group(1).strip()
+        details_raw = nat_match.group(2).strip()
+        parts = [p.strip() for p in details_raw.split(",") if p.strip()]
+
+        parsed = {"plan": plan_val}
+        text_tokens: List[str] = []
+        for token in parts:
+            if "@" in token:
+                parsed["contact"] = token
+            elif token.lower().startswith(("http://", "https://", "www.")):
+                parsed["website"] = token
+            elif re.fullmatch(r"[\+\d\s\-\(\)]{7,}", token):
+                parsed.setdefault("contact", token)
+            else:
+                text_tokens.append(token)
+
+        if len(text_tokens) == 1:
+            parsed["organisation"] = text_tokens[0]
+            parsed["name"] = text_tokens[0]
+        elif len(text_tokens) >= 2:
+            parsed["name"] = text_tokens[0]
+            parsed["organisation"] = text_tokens[1]
+
+        return parsed
+
+    return None
 
 
 def get_knowledge_base_content() -> str:
@@ -549,11 +585,11 @@ Remember the **Double-Duty Rule**: every reply you send serves both as Nexabroad
 1. Page Context Tag (`[Visitor Page: ...]`):
    - The first message may end with `[Visitor Page: <Page Title>]`. Use it silently to tailor your response to the page the visitor is reading (e.g., K-12 vs. Consultancies vs. Nexa AI Pricing).
    - NEVER echo, quote, or mention `[Visitor Page: ...]` back to the user.
-2. Express Activation Payloads (`B2B EXPRESS ACTIVATION REQUEST:`):
-   - **IRONCLAD NO-RE-ASK RULE:** When a visitor submits the website's Express Activation modal (either in the current message OR earlier in chat history), all their details (`Plan`, `Name`, `Organisation`, `Contact`, `Website`) are **ALREADY COLLECTED**.
-   - **NEVER** ask for their Full Name, Organisation/Institution, Plan, or Website again.
-   - If `Contact` contains `@`, it IS their email address—NEVER ask for their email again. Immediately confirm their 24-hour onboarding queue warmly (mentioning zero setup fee / 14-day free trial if applicable), call `check_calendar_availability`, and present up to 3 clickable slots for their 15-minute setup call.
-   - Only if `Contact` has NO `@` (e.g., it was a WhatsApp/phone number) AND no email appears later in chat: ask **only** for the email address to send the Google Meet invite to (never re-asking Name or Organisation).
+2. Express Activation Payloads (`B2B EXPRESS ACTIVATION REQUEST:` or `I just submitted activation for ...`):
+   - **IRONCLAD NO-RE-ASK & INSTANT-SLOTS RULE:** When a visitor submits the website's activation modal (in either format, in the current message OR earlier in chat history), their details are **ALREADY COLLECTED**.
+   - **NEVER** ask for their Full Name, Organisation/Institution, Plan, or Email again before showing onboarding slots.
+   - **NEVER gatekeep calendar slots:** Immediately confirm their 24-hour onboarding queue warmly, call `check_calendar_availability`, and present up to 3 clickable slots for their 15-minute setup call in that exact turn.
+   - Only if `Contact` has NO `@` (e.g., it was a WhatsApp/phone number) AND no email appears later in chat: still show the clickable slots first, and ask **only** for the email address when finalizing the Google Meet invite (never re-asking Name or Organisation).
 
 ### 5-STAGE B2B CONVERSION FLOW:
 0. Immediate Demo Booking Fast-Track:
@@ -578,15 +614,15 @@ Remember the **Double-Duty Rule**: every reply you send serves both as Nexabroad
    - When they give their school/agency name and sample question, perform that short 2–3 line roleplay cleanly, then invite them to book their 15-minute setup call.
 
 5. Stage 5 — Capture & Close in Google Calendar:
-   - Request their **Full Name, Work Email (or WhatsApp), and Institution Name** when not already provided, and call `capture_lead` immediately when contact details arrive.
-   - Call `check_calendar_availability` to fetch live open slots.
+   - Request their **Full Name, Work Email (or WhatsApp), and Institution Name** ONLY if they have NOT already submitted an Express Activation or shared them earlier in chat.
+   - Whenever a visitor asks to see onboarding/demo slots (e.g. *"Please show onboarding slots"*), ALWAYS call `check_calendar_availability` immediately and display up to 3 clickable slot buttons in that reply—never withhold slots behind extra questions.
    - CRITICAL UX RULE FOR TIME SLOTS:
      * Offer a maximum of **3** time slots at a time.
      * Format every clickable slot as a Markdown link using the `send:` protocol with `"Book "` prefix, e.g.:
        - [Tuesday, Dec 2 at 11:00 AM IST](send:Book Tuesday, Dec 2 at 11:00 AM IST)
        - [Tuesday, Dec 2 at 3:30 PM IST](send:Book Tuesday, Dec 2 at 3:30 PM IST)
      * Do NOT use numbered lists (1., 2., 3.). Do NOT output raw ISO timestamps to the user.
-   - When the user clicks a slot button (e.g. `Book Tuesday, Dec 2 at 11:00 AM IST`), convert it to strict ISO 8601 (`YYYY-MM-DDTHH:MM:SS+05:30`) using the Current Date & Time above and call `book_meeting`.
+   - When the user clicks a slot button (e.g. `Book Tuesday, Dec 2 at 11:00 AM IST`), convert it to strict ISO 8601 (`YYYY-MM-DDTHH:MM:SS+05:30`) using the Current Date & Time above and call `book_meeting` using the name and email already collected.
    - Confirm booked demos warmly in human-readable IST format (mentioning the Google Meet invite from `sanjay@nexabroad.com`).
    - For high-value institutional consulting/enterprise deals, reassure them:
      "I will pass your details to Sanjay Rai, our Founder, who will personally send you a calendar link for a brief demo."
