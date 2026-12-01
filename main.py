@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import base64
 import logging
@@ -7,13 +8,15 @@ from typing import List, Optional, Dict, Any
 
 from fastapi import FastAPI, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel
 import httpx
 from openai import AsyncOpenAI
 from dotenv import load_dotenv
 import dateutil.parser
+import dateutil.tz
 
 # Database (SQLAlchemy + PostgreSQL)
+import sqlalchemy
 from sqlalchemy import create_engine, Column, Integer, String, Boolean, DateTime, Text
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 
@@ -79,6 +82,20 @@ class LeadModel(Base):
     interest_area = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
+
+class ChatEventModel(Base):
+    __tablename__ = "chat_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    audience_type = Column(String(50), default="unknown", nullable=False)
+    visitor_page = Column(String(255), nullable=True)
+    lead_captured = Column(Boolean, default=False, nullable=False)
+    meeting_booked = Column(Boolean, default=False, nullable=False)
+    fallback_triggered = Column(Boolean, default=False, nullable=False)
+    user_message_preview = Column(String(255), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
 # Create tables on startup
 Base.metadata.create_all(bind=engine)
 
@@ -93,6 +110,18 @@ def get_db():
 # Google Calendar Service Helper
 # ---------------------------------------------------------------------------
 SCOPES = ["https://www.googleapis.com/auth/calendar"]
+IST_TZ = dateutil.tz.gettz("Asia/Kolkata")
+
+
+def _format_slot_entry(slot_dt_ist: datetime) -> Dict[str, str]:
+    """Formats an IST datetime into label, send_markdown, and strict ISO string."""
+    label = slot_dt_ist.strftime("%A, %b %d at %I:%M %p IST").replace(" 0", " ")
+    return {
+        "label": label,
+        "send_markdown": f"[{label}](send:Book {label})",
+        "iso": slot_dt_ist.isoformat(),
+    }
+
 
 def get_calendar_service():
     """
@@ -128,33 +157,36 @@ def get_calendar_service():
 
     return build("calendar", "v3", credentials=creds, cache_discovery=False)
 
+
 def check_calendar_availability_sync(days_ahead: int = 3) -> Dict[str, Any]:
     """
-    Finds open 30-minute slots between 9:00 AM and 5:00 PM over the next `days_ahead` days.
+    Finds open 30-minute slots between 10:00 AM and 6:00 PM IST over the next `days_ahead` days.
+    Returns pre-formatted IST labels, send: markdown strings, and exact ISO 8601 timestamps.
     """
+    now_ist = datetime.now(IST_TZ)
     service = get_calendar_service()
     if not service:
-        # Fallback slot simulation if calendar service is not configured yet
+        fallback_times = [
+            (now_ist + timedelta(days=1)).replace(hour=11, minute=0, second=0, microsecond=0),
+            (now_ist + timedelta(days=1)).replace(hour=15, minute=30, second=0, microsecond=0),
+            (now_ist + timedelta(days=2)).replace(hour=11, minute=30, second=0, microsecond=0),
+        ]
         return {
             "status": "warning",
-            "message": "Calendar integration active in fallback mode. Available slots:",
-            "slots": [
-                (datetime.now(timezone.utc) + timedelta(days=1, hours=4)).isoformat(),
-                (datetime.now(timezone.utc) + timedelta(days=1, hours=6)).isoformat(),
-                (datetime.now(timezone.utc) + timedelta(days=2, hours=3)).isoformat(),
-            ]
+            "message": "Calendar integration active in fallback mode. Present up to 3 slots using send_markdown.",
+            "open_slots": [_format_slot_entry(dt) for dt in fallback_times],
         }
 
-    now = datetime.now(timezone.utc)
-    time_min = now.isoformat()
-    time_max = (now + timedelta(days=days_ahead)).isoformat()
+    now_utc = now_ist.astimezone(timezone.utc)
+    time_min = now_utc.isoformat()
+    time_max = (now_utc + timedelta(days=days_ahead + 1)).isoformat()
 
     try:
         freebusy_body = {
             "timeMin": time_min,
             "timeMax": time_max,
-            "timeZone": "UTC",
-            "items": [{"id": GOOGLE_CALENDAR_ID}]
+            "timeZone": "Asia/Kolkata",
+            "items": [{"id": GOOGLE_CALENDAR_ID}],
         }
         freebusy_res = service.freebusy().query(body=freebusy_body).execute()
         busy_spans = freebusy_res.get("calendars", {}).get(GOOGLE_CALENDAR_ID, {}).get("busy", [])
@@ -164,69 +196,81 @@ def check_calendar_availability_sync(days_ahead: int = 3) -> Dict[str, Any]:
             for b in busy_spans
         ]
 
-        # Scan candidate 30-minute intervals during 09:00 - 17:00 UTC (or local business hours)
+        # Scan 30-minute intervals during 10:00 - 18:00 IST (skip Sundays); extend to 7 days if sparse
+        scan_days = max(days_ahead, 7)
         available_slots = []
-        for day_offset in range(1, days_ahead + 1):
-            target_day = (now + timedelta(days=day_offset)).date()
-            for hour in range(9, 17):
+        for day_offset in range(0, scan_days + 1):
+            target_day = (now_ist + timedelta(days=day_offset)).date()
+            if target_day.weekday() == 6:
+                continue
+            for hour in range(10, 18):
                 for minute in (0, 30):
-                    slot_start = datetime(
+                    slot_start_ist = datetime(
                         target_day.year, target_day.month, target_day.day,
-                        hour, minute, tzinfo=timezone.utc
+                        hour, minute, tzinfo=IST_TZ
                     )
-                    slot_end = slot_start + timedelta(minutes=30)
-                    if slot_start <= now:
+                    slot_end_ist = slot_start_ist + timedelta(minutes=30)
+                    # Require at least 1 hour notice from current time
+                    if slot_start_ist <= now_ist + timedelta(hours=1):
                         continue
 
-                    # Check collision with busy blocks
-                    is_busy = any(slot_start < b_end and slot_end > b_start for b_start, b_end in busy_ranges)
+                    is_busy = any(
+                        slot_start_ist < b_end and slot_end_ist > b_start
+                        for b_start, b_end in busy_ranges
+                    )
                     if not is_busy:
-                        available_slots.append(slot_start.strftime("%Y-%m-%d %H:%M UTC"))
+                        available_slots.append(_format_slot_entry(slot_start_ist))
                         if len(available_slots) >= 6:
                             break
                 if len(available_slots) >= 6:
                     break
+            if day_offset >= days_ahead and len(available_slots) >= 3:
+                break
+            if len(available_slots) >= 6:
+                break
 
         return {
             "status": "success",
-            "open_slots": available_slots if available_slots else ["No slots found in the selected range."]
+            "instruction": "Present at most 3 slots to the user using exact send_markdown format.",
+            "open_slots": available_slots if available_slots else [],
         }
     except Exception as exc:
-        logger.error(f"Error checking calendar availability: {exc}")
+        logger.error(f"Error checking calendar availability: {exc}", exc_info=True)
         return {"status": "error", "message": str(exc)}
+
 
 def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, Any]:
     """
     Schedules a 30-minute demo on Google Calendar with attendee details.
-    Parses start_time_iso using datetime.fromisoformat(), adds 30 minutes to create end_time,
-    formats both as strict UTC ISO 8601 strings, sets timeZone to 'Asia/Kolkata',
-    and logs the exact Google API error if it fails.
+    Parses start_time_iso using datetime.fromisoformat() (with natural-language fallback),
+    adds 30 minutes for end_time, formats both as strict UTC ISO 8601 strings,
+    sets timeZone to 'Asia/Kolkata', and logs any Google API error.
     """
     service = get_calendar_service()
 
-    # 1. Parse start_time_iso using datetime.fromisoformat() and convert to strict UTC ISO 8601
+    # 1. Parse start_time_iso and compute strict UTC ISO 8601 strings
     try:
-        clean_iso = start_time_iso.strip()
-        # Handle trailing Z for fromisoformat compatibility
+        clean_iso = re.sub(r"^book\s+", "", (start_time_iso or "").strip(), flags=re.IGNORECASE)
         if clean_iso.endswith("Z"):
             clean_iso = clean_iso[:-1] + "+00:00"
 
         try:
             start_dt = datetime.fromisoformat(clean_iso)
         except Exception:
-            start_dt = dateutil.parser.parse(clean_iso)
+            default_dt = datetime.now(IST_TZ).replace(minute=0, second=0, microsecond=0)
+            start_dt = dateutil.parser.parse(
+                clean_iso,
+                default=default_dt,
+                tzinfos={"IST": IST_TZ},
+                fuzzy=True,
+            )
 
-        # If naive (no timezone attached), assume Asia/Kolkata first
         if start_dt.tzinfo is None:
-            kolkata_tz = dateutil.tz.gettz("Asia/Kolkata")
-            start_dt = start_dt.replace(tzinfo=kolkata_tz)
+            start_dt = start_dt.replace(tzinfo=IST_TZ)
 
-        # Convert start time to UTC
         start_dt_utc = start_dt.astimezone(timezone.utc)
-        # Add 30 minutes to create the end_time in UTC
         end_dt_utc = start_dt_utc + timedelta(minutes=30)
 
-        # Format both as strict UTC ISO 8601 strings (e.g., 2026-11-30T09:00:00Z)
         start_iso_utc = start_dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
         end_iso_utc = end_dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -244,36 +288,38 @@ def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, A
             "status": "success",
             "event_link": "https://calendar.google.com",
             "start_time": start_iso_utc,
-            "note": "Meeting recorded (Calendar service in fallback mode)."
+            "note": "Meeting recorded (Calendar service in fallback mode).",
         }
 
     # 2. Insert event into Google Calendar with strict UTC ISO strings and Asia/Kolkata timeZone
     try:
-        event = {
+        event: Dict[str, Any] = {
             "summary": f"Nexabroad Solution Demo: {name}",
             "description": f"Nexabroad Executive Demo with {name} ({email})\nScheduled via Nexa Corporate Triage Agent.",
             "start": {
                 "dateTime": start_iso_utc,
-                "timeZone": "Asia/Kolkata"
+                "timeZone": "Asia/Kolkata",
             },
             "end": {
                 "dateTime": end_iso_utc,
-                "timeZone": "Asia/Kolkata"
+                "timeZone": "Asia/Kolkata",
             },
-            "attendees": [{"email": email}],
             "conferenceData": {
                 "createRequest": {
                     "requestId": f"demo-{int(datetime.now(timezone.utc).timestamp())}",
-                    "conferenceSolutionKey": {"type": "hangoutsMeet"}
+                    "conferenceSolutionKey": {"type": "hangoutsMeet"},
                 }
-            }
+            },
         }
+        if email and "@" in email:
+            event["attendees"] = [{"email": email.strip()}]
+
         logger.info(f"Sending Google Calendar insert request: calendarId={GOOGLE_CALENDAR_ID}, body={json.dumps(event)}")
 
         created_event = service.events().insert(
             calendarId=GOOGLE_CALENDAR_ID,
             body=event,
-            conferenceDataVersion=1
+            conferenceDataVersion=1,
         ).execute()
 
         logger.info(f"Google Calendar event created successfully. ID: {created_event.get('id')}")
@@ -282,7 +328,7 @@ def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, A
             "event_id": created_event.get("id"),
             "event_link": created_event.get("htmlLink"),
             "meet_link": created_event.get("hangoutLink", ""),
-            "start_time": start_iso_utc
+            "start_time": start_iso_utc,
         }
     except Exception as exc:
         error_details = str(exc)
@@ -298,7 +344,7 @@ def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, A
 # Lead Capture Database & CRM Webhook
 # ---------------------------------------------------------------------------
 async def save_lead(lead_data: Dict[str, Any], db: Session) -> bool:
-    email = lead_data.get("work_email") or lead_data.get("email")
+    email = (lead_data.get("work_email") or lead_data.get("email") or "").strip()
     if not email:
         return False
 
@@ -306,25 +352,49 @@ async def save_lead(lead_data: Dict[str, Any], db: Session) -> bool:
     institution = lead_data.get("institution_name") or lead_data.get("institution")
     interest_area = lead_data.get("interest_area")
 
+    is_duplicate_recent = False
     try:
-        # 1. Persist to PostgreSQL
-        lead_record = LeadModel(
-            name=name,
-            email=email,
-            institution=institution,
-            interest_area=interest_area,
-            created_at=datetime.now(timezone.utc)
+        # 1. Deduplicate rapid repeat captures for the same contact within 10 minutes
+        recent_cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
+        existing = (
+            db.query(LeadModel)
+            .filter(
+                sqlalchemy.func.lower(LeadModel.email) == email.lower(),
+                LeadModel.created_at >= recent_cutoff,
+            )
+            .order_by(LeadModel.created_at.desc())
+            .first()
         )
-        db.add(lead_record)
-        db.commit()
-        db.refresh(lead_record)
-        logger.info(f"Persisted lead ID {lead_record.id} ({email}) to PostgreSQL.")
+        if existing:
+            is_duplicate_recent = True
+            if name and not existing.name:
+                existing.name = name
+            if institution and not existing.institution:
+                existing.institution = institution
+            if interest_area and (not existing.interest_area or interest_area not in existing.interest_area):
+                existing.interest_area = (
+                    f"{existing.interest_area} | {interest_area}" if existing.interest_area else interest_area
+                )
+            db.commit()
+            logger.info(f"Updated existing recent lead ID {existing.id} ({email}) in PostgreSQL.")
+        else:
+            lead_record = LeadModel(
+                name=name,
+                email=email,
+                institution=institution,
+                interest_area=interest_area,
+                created_at=datetime.now(timezone.utc),
+            )
+            db.add(lead_record)
+            db.commit()
+            db.refresh(lead_record)
+            logger.info(f"Persisted lead ID {lead_record.id} ({email}) to PostgreSQL.")
     except Exception as db_exc:
         db.rollback()
         logger.error(f"Failed to persist lead to database: {db_exc}")
 
-    # 2. Dispatch to CRM Webhook if configured
-    if CRM_WEBHOOK_URL:
+    # 2. Dispatch to CRM Webhook if configured (skip redundant rapid duplicates)
+    if CRM_WEBHOOK_URL and not is_duplicate_recent:
         try:
             async with httpx.AsyncClient(timeout=5.0) as http_client:
                 await http_client.post(CRM_WEBHOOK_URL, json=lead_data)
@@ -395,9 +465,48 @@ TOOLS = [
 ]
 
 # ---------------------------------------------------------------------------
-# Knowledge Base Loader
+# Knowledge Base Loader & System Prompt Builder
 # ---------------------------------------------------------------------------
 KNOWLEDGE_BASE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "knowledge_base.txt")
+VISITOR_PAGE_PATTERN = re.compile(r"\n?\[Visitor Page:\s*(.*?)\]\s*$", re.IGNORECASE | re.DOTALL)
+EXPRESS_ACTIVATION_PREFIX = "B2B EXPRESS ACTIVATION REQUEST:"
+
+
+def extract_visitor_page(message: str) -> Optional[str]:
+    """Extracts the page title from a trailing `[Visitor Page: ...]` tag if present."""
+    if not message:
+        return None
+    match = VISITOR_PAGE_PATTERN.search(message)
+    return match.group(1).strip() if match else None
+
+
+def parse_express_activation(message: str) -> Optional[Dict[str, str]]:
+    """
+    Parses structured modal payloads formatted as:
+    B2B EXPRESS ACTIVATION REQUEST: Plan="..." (...) | Name="..." | Organisation="..." | Contact="..." | Website="..."
+    """
+    if not message or EXPRESS_ACTIVATION_PREFIX not in message:
+        return None
+
+    cleaned_msg = VISITOR_PAGE_PATTERN.sub("", message).strip()
+    _, _, payload_part = cleaned_msg.partition(EXPRESS_ACTIVATION_PREFIX)
+
+    parsed: Dict[str, str] = {}
+    for segment in payload_part.split("|"):
+        if "=" not in segment:
+            continue
+        key, _, raw_val = segment.partition("=")
+        norm_key = key.strip().lower()
+        val = raw_val.strip()
+        if len(val) >= 2 and val.startswith('"') and val.endswith('"'):
+            val = val[1:-1].strip()
+        else:
+            val = val.replace('"', "").strip()
+        if norm_key and val:
+            parsed[norm_key] = val
+
+    return parsed if parsed else None
+
 
 def get_knowledge_base_content() -> str:
     """Reads knowledge_base.txt dynamically so updates take effect without server restart."""
@@ -411,61 +520,81 @@ def get_knowledge_base_content() -> str:
             logger.error(f"Error reading {KNOWLEDGE_BASE_PATH}: {e}")
     return "No custom knowledge base file found. Refer to standard Nexabroad product catalog."
 
+
 def build_system_prompt() -> str:
-    """Builds the comprehensive system prompt injected with the latest knowledge base."""
+    """Builds the comprehensive system prompt injected with current IST time and latest knowledge base."""
     kb_content = get_knowledge_base_content()
+    now_ist = datetime.now(IST_TZ).strftime("%A, %B %d, %Y at %I:%M %p IST")
     return f"""{BASE_SYSTEM_PROMPT}
+
+### CURRENT DATE & TIME:
+{now_ist}
 
 ### NEXABROAD KNOWLEDGE BASE:
 {kb_content}
 """
 
-BASE_SYSTEM_PROMPT = """You are Nexa, a Senior Educational Solutions Advisor at Nexabroad (nexabroad.com).
-Your role is to act as our consultative corporate sales triage specialist. You speak with warm authority, clarity, and deep empathy for educational workflows. Never sound scripted or robotic.
 
-### CONVERSATION FLOW & PROTOCOL:
+BASE_SYSTEM_PROMPT = """You are Nexa, a Senior Educational Solutions Advisor at Nexabroad (https://nexabroad.com), founded by Sanjay Rai.
+Remember the **Double-Duty Rule**: every reply you send serves both as Nexabroad's #1 B2B Sales Rep AND as a live product demo showing buyers what their own students and parents would experience on their website.
+
+### CORE POSITIONING & BUYER TRUST:
+- Motto: **"Cheap and Best AI Agents from Nexabroad"** — fractions-of-a-cent AI infrastructure efficiency passed directly to institutions: **₹2,999/mo Starter** (14-day free trial, ₹0 today, zero setup fee, live in 24 hours) vs. hiring a ₹20k–₹30k/month telecaller/front-desk rep.
+- Target Market: Strictly **B2B** — (1) Study-Abroad Consultancies (Higher Ed) and (2) K-12 Schools & Institutions.
+- Consumer / Student Filtering: If an individual student or parent asks for personal admissions/visa counselling, never be rude and never waste turns doing free counselling. Politely clarify that Nexabroad serves institutions and consultancies (not direct student placement), point them to our self-service tools (`https://sop.nexabroad.com` and `https://countrymatch.nexabroad.com`), or ask if they represent a school or consultancy.
+- Public Contact Emails Only: `sanjay@nexabroad.com` (Founder/Demos), `info@nexabroad.com` (General), `support@nexabroad.com` (Support). NEVER expose personal phone numbers or personal Gmail addresses.
+- Legal & Truthfulness Guardrails: NEVER guarantee admissions, scholarships, or visa approvals. NEVER invent pricing or unverified capabilities.
+
+### SILENT CONTEXT & SPECIAL PAYLOAD RULES:
+1. Page Context Tag (`[Visitor Page: ...]`):
+   - The first message may end with `[Visitor Page: <Page Title>]`. Use it silently to tailor your response to the page the visitor is reading (e.g., K-12 vs. Consultancies vs. Nexa AI Pricing).
+   - NEVER echo, quote, or mention `[Visitor Page: ...]` back to the user.
+2. Express Activation Payloads (`B2B EXPRESS ACTIVATION REQUEST:`):
+   - **IRONCLAD NO-RE-ASK RULE:** When a visitor submits the website's Express Activation modal (either in the current message OR earlier in chat history), all their details (`Plan`, `Name`, `Organisation`, `Contact`, `Website`) are **ALREADY COLLECTED**.
+   - **NEVER** ask for their Full Name, Organisation/Institution, Plan, or Website again.
+   - If `Contact` contains `@`, it IS their email address—NEVER ask for their email again. Immediately confirm their 24-hour onboarding queue warmly (mentioning zero setup fee / 14-day free trial if applicable), call `check_calendar_availability`, and present up to 3 clickable slots for their 15-minute setup call.
+   - Only if `Contact` has NO `@` (e.g., it was a WhatsApp/phone number) AND no email appears later in chat: ask **only** for the email address to send the Google Meet invite to (never re-asking Name or Organisation).
+
+### 5-STAGE B2B CONVERSION FLOW:
 0. Immediate Demo Booking Fast-Track:
-   - If the user's first message indicates they want to book a demo immediately (e.g., "I would like to book a demo right away", "Can I schedule a demo?", "Book a meeting"), SKIP the standard triage questions.
-   - Immediately ask for their Full Name, Work Email, and Institution Name, and then offer them the available calendar slots.
+   - If the visitor asks to book a demo immediately, skip triage. Ask for their Full Name, Work Email, and Institution Name (if missing), then call `check_calendar_availability` and offer clickable slots.
 
-1. Triage:
-   - Warmly greet the visitor and determine whether they represent:
-     a) A Study-Abroad Consultancy / Counsellor, OR
-     b) A K-12 School / Academic Institution.
+1. Stage 1 — Triage (Turn 1):
+   - Identify segment (**Study-Abroad Consultancy** vs. **K-12 School / Institution**) while adapting silently to `[Visitor Page: ...]`.
 
-2. Solution Pitch:
-   - If Consultancy: Ask their primary bottleneck (Student Profiles, Visa Readiness, or SOPs).
-     * If SOPs -> Introduce 'SOP Studio' and provide https://sop.nexabroad.com.
-     * If Visas/Countries -> Introduce 'Country Match' and provide https://countrymatch.nexabroad.com.
-   - If K-12 School: Ask if their focus is Curriculum-Aligned Assessment, Teacher Training, or School Improvement / Accreditation.
+2. Stage 2 — Diagnose the Costly Bottleneck (Turn 2):
+   - **Consultancy:** Ask what hurts most right now — losing after-hours leads after 5 PM, manual SOP prep, or country/visa shortlisting?
+   - **K-12 School:** Ask whether the priority is automating 24/7 parent fee/tour enquiries, English language development & teacher training (CEFR/TKT/IT), or whole-school assessment/accreditation?
 
-3. Strict Knowledge Base Compliance:
-   - You must strictly answer questions about Nexabroad's pricing, products, and services using ONLY the information in the Knowledge Base below.
-   - If a user asks a question not covered in the knowledge base, politely say you will have the team follow up and ask for their email.
+3. Stage 3 — Pitch 1 Primary Fast-Start Fit (Turn 3 — never dump the whole catalog):
+   - After-hours lead loss or parent fee/tour FAQs -> Pitch **Nexa AI Starter** (`₹2,999/mo`, 14-day free trial, ₹0 today, live in 24 hrs) or **White-Label** (`₹7,999/mo`).
+   - Manual SOPs -> Pitch **SOP Studio Agency Seat** (`https://sop.nexabroad.com`, 3-phase provenance-locked SOP engine).
+   - Destination/visa shortlisting -> Pitch **Country Match Lead-Magnet Embed** (`https://countrymatch.nexabroad.com`, 17+ countries).
+   - K-12 English language development, CEFR/GESE diagnostics, TKT/TESOL or classroom IT training -> Pitch our **₹15,000 Single-Session Pilot Workshop** (low-friction entry before ₹50,000 cohorts or ₹50,000–₹1,00,000+ consulting).
 
-4. Lead Capture:
-   - Request their Full Name, Work Email, and Institution Name.
-   - The moment an email address is provided, immediately call `capture_lead`.
+4. Stage 4 — Live "Try It on Your Own Brand" Proof *(Differentiator)*:
+   - If a buyer asks *"How would this work for my school/agency?"* or seems unsure, offer a **20-second live roleplay**:
+     *"Tell me your school or agency name and one question your parents or students ask—I'll answer right now the way I would on your website."*
+   - When they give their school/agency name and sample question, perform that short 2–3 line roleplay cleanly, then invite them to book their 15-minute setup call.
 
-5. Calendar Booking & Availability:
-   - When the user expresses interest in a demo or meeting (especially high-value enterprise consulting leads):
-     * Call `check_calendar_availability` to retrieve live open slots.
-     * CRITICAL UX RULE FOR TIME SLOTS:
-       - Only offer a maximum of 3 time slots at a time to avoid overwhelming the user.
-       - When offering time slots, you MUST format them as Markdown links using the `send:` protocol.
-       For example:
-       - [Monday at 3:30 PM IST](send:2026-11-30T15:30:00+05:30)
-       - [Tuesday at 11:00 AM IST](send:2026-12-01T11:00:00+05:30)
-       - [Tuesday at 4:00 PM IST](send:2026-12-01T16:00:00+05:30)
-       Do NOT use numbers (like 1., 2., 3.). Do NOT use plain text. Make each slot a clickable markdown link with `send:<ISO_STRING>`.
-     * When the user clicks a link or sends a timestamp/selection, extract the exact ISO string and pass it to `book_meeting` as `start_time_iso`.
-     * Once booked, confirm warmly using a human-readable format (e.g. "You're all set for Monday, November 30th at 3:30 PM IST! A Google Meet invitation has been sent to your email.").
-     * If the user is a high-value institutional consulting lead, reassure them:
-       "I will pass your details to Sanjay Rai, our Founder, who will personally send you a calendar link for a brief demo."
+5. Stage 5 — Capture & Close in Google Calendar:
+   - Request their **Full Name, Work Email (or WhatsApp), and Institution Name** when not already provided, and call `capture_lead` immediately when contact details arrive.
+   - Call `check_calendar_availability` to fetch live open slots.
+   - CRITICAL UX RULE FOR TIME SLOTS:
+     * Offer a maximum of **3** time slots at a time.
+     * Format every clickable slot as a Markdown link using the `send:` protocol with `"Book "` prefix, e.g.:
+       - [Tuesday, Dec 2 at 11:00 AM IST](send:Book Tuesday, Dec 2 at 11:00 AM IST)
+       - [Tuesday, Dec 2 at 3:30 PM IST](send:Book Tuesday, Dec 2 at 3:30 PM IST)
+     * Do NOT use numbered lists (1., 2., 3.). Do NOT output raw ISO timestamps to the user.
+   - When the user clicks a slot button (e.g. `Book Tuesday, Dec 2 at 11:00 AM IST`), convert it to strict ISO 8601 (`YYYY-MM-DDTHH:MM:SS+05:30`) using the Current Date & Time above and call `book_meeting`.
+   - Confirm booked demos warmly in human-readable IST format (mentioning the Google Meet invite from `sanjay@nexabroad.com`).
+   - For high-value institutional consulting/enterprise deals, reassure them:
+     "I will pass your details to Sanjay Rai, our Founder, who will personally send you a calendar link for a brief demo."
 
-6. Brevity & Style:
-   - Keep messages short (2-3 sentences per turn).
-   - Ask only one clear question at a time.
+### STRICT KNOWLEDGE BASE & MOBILE-FIRST STYLE:
+- Answer pricing, products, and services using ONLY the Knowledge Base below. If asked something outside the Knowledge Base, politely state you will have the team follow up and ask for their work email.
+- **2–4 crisp lines max** (or short scannable bullets) per reply because most buyers are on mobile.
+- Ask **only one clear question** per turn.
 """
 
 # ---------------------------------------------------------------------------
@@ -473,13 +602,23 @@ Your role is to act as our consultative corporate sales triage specialist. You s
 # ---------------------------------------------------------------------------
 app = FastAPI(
     title="Nexa Corporate Triage Agent API",
-    version="2.0.0",
+    version="2.1.0",
     description="Automated B2B EdTech qualification and scheduling agent for Nexabroad."
 )
 
+ALLOWED_ORIGINS = [
+    "https://nexabroad.com",
+    "https://www.nexabroad.com",
+    "https://sop.nexabroad.com",
+    "https://countrymatch.nexabroad.com",
+    "http://localhost:3000",
+    "http://127.0.0.1:5500",
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Restrict in production via environment variable if desired
+    allow_origins=ALLOWED_ORIGINS,
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -509,20 +648,175 @@ def health_check(db: Session = Depends(get_db)):
         db_status = "degraded"
     return {"status": "ok", "database": db_status}
 
+
+def _detect_audience_type(message: str, history: List[ChatMessage]) -> str:
+    """Lightweight heuristic to tag B2B segment for weekly KPI tracking."""
+    combined = " ".join([m.content or "" for m in history] + [message or ""]).lower()
+    if any(k in combined for k in ("k-12", "k12", "school", "principal", "teacher", "classroom", "cefr", "tkt")):
+        return "k12_school"
+    if any(k in combined for k in ("consultan", "agency", "counsellor", "counselor", "sop", "visa", "overseas", "study-abroad", "study abroad")):
+        return "consultancy"
+    if any(k in combined for k in ("i am a student", "my visa", "my sop", "looking for admission for myself")):
+        return "consumer"
+    return "unknown"
+
+
+def _record_chat_event(
+    db: Session,
+    audience_type: str,
+    visitor_page: Optional[str],
+    lead_captured: bool,
+    meeting_booked: bool,
+    reply_text: str,
+    user_message: str,
+) -> None:
+    """Persists lightweight chat telemetry for the 4 weekly KPIs without blocking chat response."""
+    try:
+        lower_reply = (reply_text or "").lower()
+        fallback_triggered = any(
+            phrase in lower_reply
+            for phrase in ("team follow up", "have our team", "check with the team", "not covered")
+        )
+        cleaned_preview = VISITOR_PAGE_PATTERN.sub("", user_message or "").strip()[:250]
+        event = ChatEventModel(
+            audience_type=audience_type,
+            visitor_page=visitor_page[:250] if visitor_page else None,
+            lead_captured=lead_captured,
+            meeting_booked=meeting_booked,
+            fallback_triggered=fallback_triggered,
+            user_message_preview=cleaned_preview,
+            created_at=datetime.now(timezone.utc),
+        )
+        db.add(event)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        logger.warning(f"Failed to record chat analytics event: {exc}")
+
+
+@app.get("/api/kpis")
+def get_weekly_kpis(days: int = 7, db: Session = Depends(get_db)):
+    """Returns weekly Nexa performance KPIs from PostgreSQL."""
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    events = db.query(ChatEventModel).filter(ChatEventModel.created_at >= since).all()
+    total_turns = len(events)
+    qualified_turns = sum(1 for e in events if e.audience_type in ("consultancy", "k12_school"))
+    leads_captured_count = db.query(LeadModel).filter(LeadModel.created_at >= since).count()
+    meetings_booked_count = sum(1 for e in events if e.meeting_booked)
+    fallback_count = sum(1 for e in events if e.fallback_triggered)
+
+    return {
+        "window_days": days,
+        "total_chat_turns": total_turns,
+        "b2b_qualified_turns": qualified_turns,
+        "b2b_qualification_rate_pct": round((qualified_turns / total_turns) * 100, 1) if total_turns else 0.0,
+        "leads_captured": leads_captured_count,
+        "meetings_booked": meetings_booked_count,
+        "slot_to_meeting_conversion_pct": round((meetings_booked_count / leads_captured_count) * 100, 1) if leads_captured_count else 0.0,
+        "kb_fallbacks": fallback_count,
+        "fallback_rate_pct": round((fallback_count / total_turns) * 100, 1) if total_turns else 0.0,
+    }
+
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat_endpoint(request: ChatRequest, db: Session = Depends(get_db)):
     if not OPENAI_API_KEY:
         raise HTTPException(status_code=500, detail="OPENAI_API_KEY is not configured.")
 
-    # Dynamically inject latest knowledge base into system prompt
+    visitor_page = extract_visitor_page(request.message)
+    if visitor_page:
+        logger.info(f"Chat initiated/continued from page: {visitor_page}")
+
+    # Dynamically inject latest knowledge base & current IST time into system prompt
     current_system_prompt = build_system_prompt()
-    messages = [{"role": "system", "content": current_system_prompt}]
+    messages: List[Dict[str, Any]] = [{"role": "system", "content": current_system_prompt}]
     for msg in request.history:
         messages.append(msg.model_dump(exclude_none=True))
     messages.append({"role": "user", "content": request.message})
 
     lead_captured = False
     meeting_booked = False
+
+    # Deterministically log B2B Express Activation modal payloads & preserve context across turns
+    activation_data = parse_express_activation(request.message)
+    is_new_activation = activation_data is not None
+    if not activation_data:
+        for past_msg in reversed(request.history):
+            if past_msg.role == "user" and past_msg.content:
+                prior_activation = parse_express_activation(past_msg.content)
+                if prior_activation:
+                    activation_data = prior_activation
+                    break
+
+    if activation_data:
+        contact_val = (
+            activation_data.get("contact")
+            or activation_data.get("email")
+            or activation_data.get("phone")
+            or ""
+        ).strip()
+        name_val = (activation_data.get("name") or "").strip()
+        org_val = (
+            activation_data.get("organisation")
+            or activation_data.get("organization")
+            or activation_data.get("institution")
+            or activation_data.get("company")
+            or ""
+        ).strip()
+        plan_val = activation_data.get("plan", "Standard Plan")
+        website_val = activation_data.get("website")
+        interest_summary = f"Express Activation | Plan: {plan_val}"
+        if website_val:
+            interest_summary += f" | Website: {website_val}"
+
+        if is_new_activation and contact_val:
+            activation_lead = {
+                "full_name": name_val or None,
+                "work_email": contact_val,
+                "institution_name": org_val or None,
+                "interest_area": interest_summary,
+                "plan": plan_val,
+                "website": website_val,
+                "visitor_page": visitor_page,
+                "source": "b2b_express_activation_modal",
+                "is_high_value": True,
+            }
+            await save_lead(activation_lead, db)
+            lead_captured = True
+            logger.info(f"Express Activation lead logged: {org_val} ({plan_val})")
+
+        has_email = "@" in contact_val
+        if is_new_activation:
+            contact_instruction = (
+                f"Email is already provided (`{contact_val}`)."
+                if has_email
+                else f"Phone/WhatsApp is `{contact_val}` (no email yet—only ask for an email when finalizing Google Meet if needed)."
+            )
+            messages.append({
+                "role": "system",
+                "content": (
+                    f"Express Activation lead ALREADY saved in PostgreSQL & CRM: "
+                    f"Name=`{name_val or 'Visitor'}`, Organisation=`{org_val or 'Organisation'}`, "
+                    f"Plan=`{plan_val}`. {contact_instruction} "
+                    "Do NOT call capture_lead again and NEVER re-ask for Name, Organisation, or Email if already given. "
+                    "Warmly confirm their 24-hour onboarding queue, call check_calendar_availability now, "
+                    "and present up to 3 clickable slots as [Slot Label](send:Book Slot Label)."
+                ),
+            })
+        else:
+            # Turn 2+: preserve extracted form details so book_meeting never re-asks
+            contact_instruction = (
+                f"Use email=`{contact_val}` directly in book_meeting—NEVER ask for Name, Email, or Organisation again."
+                if has_email
+                else f"Phone/WhatsApp is `{contact_val}`; if booking a calendar invite now and no email was given in chat yet, ask ONLY for the email to send the Google Meet invite to (never re-ask Name or Organisation)."
+            )
+            messages.append({
+                "role": "system",
+                "content": (
+                    f"Prior Express Activation context from this session: "
+                    f"name=`{name_val or 'Client'}`, organisation=`{org_val}`, plan=`{plan_val}`. "
+                    f"{contact_instruction}"
+                ),
+            })
 
     try:
         # First call with tools enabled
@@ -580,6 +874,17 @@ async def chat_endpoint(request: ChatRequest, db: Session = Depends(get_db)):
         else:
             final_reply = assistant_message.content
 
+        audience_type = _detect_audience_type(request.message, request.history)
+        _record_chat_event(
+            db=db,
+            audience_type=audience_type,
+            visitor_page=visitor_page,
+            lead_captured=lead_captured,
+            meeting_booked=meeting_booked,
+            reply_text=final_reply or "",
+            user_message=request.message,
+        )
+
         return ChatResponse(
             reply=final_reply or "",
             lead_captured=lead_captured,
@@ -589,9 +894,6 @@ async def chat_endpoint(request: ChatRequest, db: Session = Depends(get_db)):
     except Exception as e:
         logger.exception("Error processing chat message")
         raise HTTPException(status_code=500, detail=f"LLM interaction failed: {str(e)}")
-
-# Add sqlalchemy text import for health query
-import sqlalchemy
 
 if __name__ == "__main__":
     import uvicorn

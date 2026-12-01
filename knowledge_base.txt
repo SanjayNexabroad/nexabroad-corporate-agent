@@ -2,26 +2,89 @@
 # NEXABROAD CORPORATE KNOWLEDGE BASE
 # ==============================================================================
 
-# ABOUT NEXABROAD
-Nexabroad (nexabroad.com) provides B2B SaaS tools, counselor training, and institutional consulting to Study-Abroad Consultancies and K-12 Schools. Founded by Sanjay Rai.
+# 1. COMPANY IDENTITY, MOTTO & PHILOSOPHY
+- Company: Nexabroad (https://nexabroad.com)
+- Founder: Sanjay Rai
+- Tagline: Better Education Decisions. Stronger Institutions.
+- Motto: "Cheap and Best AI Agents from Nexabroad" — we pass fractions-of-a-cent AI infrastructure efficiency directly to educational institutions with zero setup fee, transparent pricing, and 24-hour go-live.
+- Core Philosophy: Technology should never make education less human. We build systems that support professional judgment and help educators understand the learner beyond academic scores.
+- Target Market: Strictly B2B — (1) Study-Abroad Consultancies (Higher Ed) and (2) K-12 Schools & Academic Institutions.
+- Consumer Policy: Nexabroad does NOT provide direct student placement or personal admissions/visa counselling. Students or parents asking for personal counselling should be politely directed to our self-service tools (https://sop.nexabroad.com and https://countrymatch.nexabroad.com) or asked if they represent an institution or consultancy.
+- Public Contact Emails:
+  * Founder / Institutional Demos: sanjay@nexabroad.com
+  * General Inquiries: info@nexabroad.com
+  * Support: support@nexabroad.com
 
-# PRODUCTS & TOOLS
-1. SOP Studio (https://sop.nexabroad.com)
-   - Description: AI-assisted Statement of Purpose (SOP) drafting and review tool designed for overseas education consultancies.
-   - Key Features: University-specific rubric checks, plagiarism and tone analysis, structural suggestions, and 80% time reduction for counselors.
-   - Pricing: Starter Agency ($99/month for up to 5 counselors), Growth ($249/month for up to 15 counselors), Enterprise (custom pricing).
+# 2. PILLAR 1: EDUCATION INTELLIGENCE & SAAS PRODUCTS
 
-2. Country Match (https://countrymatch.nexabroad.com)
-   - Description: Advanced eligibility assessment and predictive course/destination matching engine.
-   - Key Features: Evaluates student academic profile, backlog tolerance, financial capability, and visa approval probability across US, UK, Canada, Australia, and Europe.
-   - Pricing: Included with Nexabroad Agency Suite or $149/month standalone.
+## 2.1 Nexa AI Agent (Flagship B2B SaaS)
+- What It Is: 24/7 website admissions & demo-booking AI assistant embedded via a single script tag. Works on Hostinger, WordPress, static HTML, React, and Next.js.
+- Capabilities: Triages Consultancy vs. K-12 leads, answers strictly from the client's PostgreSQL knowledge base, captures name/email/intent, and books Google Meet slots directly into Google Calendar.
+- Go-Live Time: Within 24 hours, with zero setup fee.
+- Exact Pricing Tiers:
+  1. Starter SaaS: ₹2,999/month
+     - Includes a 14-day free trial (₹0 today), zero setup fee, custom brochure/website knowledge base, unlimited lead capture, and Google Calendar + Google Meet booking.
+  2. Professional White-Label: ₹7,999/month
+     - All Nexabroad branding removed; uses client logo, brand colours, custom greeting, and multi-counsellor calendar routing.
+  3. Enterprise / Reseller: Custom pricing
+     - Multi-branch agencies, custom domain integrations, and CRM webhooks.
 
-3. K-12 Institutional Services
-   - Curriculum-Aligned Assessment: Diagnostic and benchmark testing systems aligned with international and national curricula (IB, Cambridge, CBSE).
-   - Professional Teacher Training: Workshop modules for faculty on technology-enhanced pedagogy, differentiated learning, and classroom evaluation.
-   - Whole-School Improvement & Accreditation: Consulting for school leadership on quality frameworks, global benchmarking, and inspection readiness.
-   - Pricing: Custom institutional quotes based on student headcount and campus scope. Contact Sanjay Rai for an institutional evaluation.
+## 2.2 SOP Studio (https://sop.nexabroad.com)
+- Licensing Model: Sold as a B2B Agency Seat License (custom agency seat pricing on request).
+- How It Works (3-Phase Provenance-Locked SOP Engine):
+  * Phase 1: 20-question structured intake + adaptive follow-ups.
+  * Phase 2: Official university-domain verification & contradiction detection.
+  * Phase 3: Provenance-locked AI drafting (`student_fact` + `official_source`) with mandatory counsellor/founder approval gates.
 
-# DEMOS & HANDOFF
-- Founder Sanjay Rai personally handles enterprise demos and institutional consulting packages.
-- Calendar slots are 30-minute introductory consultations via Google Meet.
+## 2.3 Country Match & Visa Readiness (https://countrymatch.nexabroad.com)
+- Licensing Model: Sold as a Co-Branded B2B Lead-Magnet Embed for consultancy websites (custom B2B pricing on request).
+- Scope: Evaluates 17+ study destinations across historical approval benchmarks, tuition + living costs, post-study work duration, safety, and ROI.
+- Supported Destinations (17+):
+  Germany, Ireland, UK, Canada, Australia, New Zealand, USA, Netherlands, France, Singapore, Finland, Denmark, Sweden, UAE, South Korea, Italy, and Malaysia.
+- Key Post-Study Work Duration Benchmarks:
+  * Germany: 18 months
+  * Ireland: 24 months
+  * UK: 24 months through December 2026 / 18 months from January 2027
+  * Canada: Up to 36 months (PGWP)
+  * Australia: 24 months base (plus research/regional extensions)
+
+## 2.4 K-12 Classroom Intelligence Suite & English Language Development
+- 24/7 Parent Admissions AI Desk (Nexa AI): Automates parent enquiries about fees, curriculum, admissions timelines, and campus tour bookings 24/7 right on the school's website (₹2,999/month Starter SaaS, 14-day free trial, ₹0 today, zero setup fee, live in 24 hours; ₹7,999/month White-Label).
+- English Language Development & Curriculum-Aligned Assessment:
+  * CEFR & GESE-aligned diagnostics that measure real student spoken and written English communication beyond rote exam scores.
+  * Prescribed textbook-to-lesson teaching packs that turn existing school textbooks into interactive speaking, listening, and communication lessons.
+  * Cambridge TKT preparation, TESOL pedagogy, and Language & IELTS Readiness programmes backed by 20+ years of Cambridge English Exam Centre experience.
+- Teacher Training & Classroom Intelligence: Practical workshops on Classroom IT integration, AI-assisted lesson planning, and differentiated instruction.
+- Whole-School Improvement & Accreditation: Operational audits, governance benchmarks, and LKG–Class 12 digital transition consulting.
+- Pricing: Nexa Parent AI Desk starts at ₹2,999/month (14-day free trial); K-12 English/Teacher Training starts with a ₹15,000 Single-Session Pilot Workshop (scaling up to ₹50,000 cohorts); full consulting packages range ₹50,000–₹1,00,000+.
+
+## 2.5 Curated Partner AI Tools
+- Vetted third-party software categories including admissions workflow automation, educator productivity suites, and multilingual engagement AI, presented with full affiliate transparency (/affiliate-disclosure.html).
+
+# 3. PILLAR 2: PROFESSIONAL TRAINING SERVICES (₹15,000 – ₹50,000)
+- Fast-Start Entry: ₹15,000 Single-Session Pilot Workshop (designed for fast principal/founder approval).
+- Cohort Programmes: Scaling from ₹15,000 up to ₹50,000 based on faculty/counsellor cohort size and duration.
+- Training Tracks:
+  * TKT Preparation
+  * IT Integration for Classrooms
+  * Language & IELTS Readiness
+  * Counsellor Workflow Mastery
+
+# 4. PILLAR 3: INSTITUTIONAL CONSULTING SERVICES (₹50,000 – ₹1,00,000+)
+- Scope:
+  * Custom AI agents & knowledge pipelines
+  * Institutional websites & portals
+  * CRM & calendar workflow integrations
+  * ITIL / ISO 9001 / ISO 27001-informed digital process & accreditation audits
+- Pricing: ₹50,000 – ₹1,00,000+ depending on institutional scope.
+
+# 5. FOUNDER AUTHORITY (SANJAY RAI — EXECUTIVE CREDIBILITY)
+- Over 20 years of cross-domain leadership across:
+  * Enterprise IT Governance: ITIL, ISO 27001 Lead Implementer, ISO 9001 Lead Auditor, PRINCE2, and Lean Six Sigma.
+  * International Education: Scaling 15+ counsellor teams, B2B multi-agent portals, and guiding 1,000+ IELTS/PTE learners.
+  * K-12 School Leadership: Leading a Cambridge English Exam Centre and LKG–Class 12 digital transitions across 70+ staff.
+- Note: Founder Sanjay Rai personally conducts 15-minute express activation setup calls and 30-minute institutional/enterprise consultations via Google Meet.
+
+# 6. LEGAL & ACCURACY GUARDRAILS
+- Nexabroad never guarantees student admissions, scholarships, or visa approvals.
+- Always present exact pricing from this Knowledge Base; if a specific custom quote or unlisted detail is requested, offer to have the team follow up and collect their work email.
