@@ -13,6 +13,150 @@
   const WELCOME_MESSAGE =
     "Hello! Welcome to Nexabroad. To ensure I connect you with the right solutions and team, are you inquiring on behalf of an Overseas Education / Study-Abroad Consultancy, or a K-12 School?";
 
+  // Global references
+  let messagesContainer = null;
+  let chatInput = null;
+
+  // Expose sendMessage so global listeners can trigger it
+  async function sendMessage(textToSend) {
+    const userText = (textToSend || "").trim();
+    if (!userText || isAwaitingResponse) return;
+
+    // Display user message in UI
+    addMessage("user", userText);
+    if (chatInput) {
+      chatInput.value = "";
+    }
+    isAwaitingResponse = true;
+
+    // Show typing indicator
+    showTypingIndicator();
+
+    try {
+      const payload = {
+        message: userText,
+        history: chatHistory,
+      };
+
+      const response = await fetch(API_URL, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (!response.ok) {
+        throw new Error(`Server returned status: ${response.status}`);
+      }
+
+      const data = await response.json();
+      removeTypingIndicator();
+
+      const botReply = data.reply || "Thank you for reaching out. Let me note that down.";
+      addMessage("assistant", botReply);
+
+      // Update conversation history for ongoing context
+      chatHistory.push({ role: "user", content: userText });
+      chatHistory.push({ role: "assistant", content: botReply });
+    } catch (err) {
+      console.error("Nexabroad Chat Error:", err);
+      removeTypingIndicator();
+      addMessage(
+        "assistant",
+        "I'm having trouble connecting right now. Please try again or email us directly at info@nexabroad.com."
+      );
+    } finally {
+      isAwaitingResponse = false;
+      scrollToBottom();
+    }
+  }
+
+  // Format message text and intercept [Time Text](send:ISO_String)
+  function formatMessageText(text) {
+    if (!text) return "";
+
+    let formatted = text;
+
+    // Exact pattern replacement: [(.*?)]\(send:(.*?)\) -> <button class="chat-time-btn" data-time="$2">$1</button>
+    const sendRegex = /\[(.*?)\]\(send:(.*?)\)/g;
+    formatted = formatted.replace(sendRegex, '<button class="chat-time-btn" data-time="$2">$1</button>');
+
+    // Standard markdown links: [Label](https://...)
+    const standardLinkRegex = /\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/g;
+    formatted = formatted.replace(standardLinkRegex, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+
+    // Auto-link remaining bare URLs that are not part of an attribute
+    const bareUrlRegex = /(?<!href=["']|data-time=["'])(https?:\/\/[^\s<]+)/g;
+    formatted = formatted.replace(bareUrlRegex, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+
+    // Line breaks
+    formatted = formatted.replace(/\n/g, "<br>");
+
+    return formatted;
+  }
+
+  function addMessage(role, content) {
+    if (!messagesContainer) return;
+    const msgDiv = document.createElement("div");
+    msgDiv.className = `nexa-message ${role}`;
+    msgDiv.innerHTML = formatMessageText(content);
+    messagesContainer.appendChild(msgDiv);
+    scrollToBottom();
+  }
+
+  function showTypingIndicator() {
+    if (!messagesContainer) return;
+    const typingDiv = document.createElement("div");
+    typingDiv.className = "nexa-typing";
+    typingDiv.id = "nexa-typing-indicator";
+    typingDiv.innerHTML = `
+      <div class="nexa-dot"></div>
+      <div class="nexa-dot"></div>
+      <div class="nexa-dot"></div>
+    `;
+    messagesContainer.appendChild(typingDiv);
+    scrollToBottom();
+  }
+
+  function removeTypingIndicator() {
+    const indicator = document.getElementById("nexa-typing-indicator");
+    if (indicator) {
+      indicator.remove();
+    }
+  }
+
+  function scrollToBottom() {
+    if (messagesContainer) {
+      messagesContainer.scrollTop = messagesContainer.scrollHeight;
+    }
+  }
+
+  // Global click event listener for .chat-time-btn
+  document.addEventListener("click", function (e) {
+    const btn = e.target.closest(".chat-time-btn");
+    if (!btn) return;
+
+    e.preventDefault();
+    const timeValue = btn.getAttribute("data-time");
+    if (!timeValue || isAwaitingResponse) return;
+
+    // Disable the button to prevent duplicate submissions
+    btn.disabled = true;
+
+    // Also disable any sibling slot buttons in the same message
+    const parentMsg = btn.closest(".nexa-message");
+    if (parentMsg) {
+      const siblings = parentMsg.querySelectorAll(".chat-time-btn");
+      siblings.forEach(function (b) {
+        b.disabled = true;
+      });
+    }
+
+    // Trigger sendMessage with data-time value
+    sendMessage(timeValue);
+  });
+
   function init() {
     // 1. Build and inject HTML elements into DOM
     const widgetWrapper = document.createElement("div");
@@ -81,8 +225,8 @@
     const closeBtn = document.getElementById("nexa-close-btn");
     const chatContainer = document.getElementById("nexa-chat-container");
     const chatForm = document.getElementById("nexa-form");
-    const chatInput = document.getElementById("nexa-input");
-    const messagesContainer = document.getElementById("nexa-messages");
+    chatInput = document.getElementById("nexa-input");
+    messagesContainer = document.getElementById("nexa-messages");
     const iconOpen = document.getElementById("nexa-icon-open");
     const iconClose = document.getElementById("nexa-icon-close");
 
@@ -109,152 +253,7 @@
     triggerBtn.addEventListener("click", toggleChat);
     closeBtn.addEventListener("click", toggleChat);
 
-    // 4. Format and append message to UI
-    function formatMessageText(text) {
-      if (!text) return "";
-
-      let formatted = text;
-
-      // 1. Convert Markdown links with send: protocol into <button class="chat-time-btn" data-time="...">Time Text</button>
-      // Matches both [Time Text](send:ISO_String) and [Time Text](send://ISO_String)
-      const sendLinkRegex = /\[([^\]]+)\]\(\s*send:?\/?\/?([^)]+)\)/gi;
-      formatted = formatted.replace(sendLinkRegex, function (match, timeText, isoString) {
-        const cleanIso = isoString.trim();
-        return `<button type="button" class="chat-time-btn" data-time="${cleanIso}">${timeText.trim()}</button>`;
-      });
-
-      // 2. Standard markdown links [Label](https://...)
-      const standardLinkRegex = /\[([^\]]+)\]\((https?:\/\/[^\s\)]+)\)/gi;
-      formatted = formatted.replace(standardLinkRegex, function (match, label, url) {
-        return `<a href="${url.trim()}" target="_blank" rel="noopener noreferrer">${label.trim()}</a>`;
-      });
-
-      // 3. Auto-link remaining standalone URLs that aren't already inside HTML tags/attributes
-      const rawUrlRegex = /(?<!href=["']|data-time=["'])(https?:\/\/[^\s<]+)/gi;
-      formatted = formatted.replace(rawUrlRegex, function (url) {
-        return `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>`;
-      });
-
-      // 4. Convert newlines to line breaks for proper spacing
-      formatted = formatted.replace(/\n/g, "<br>");
-
-      return formatted;
-    }
-
-    function addMessage(role, content) {
-      const msgDiv = document.createElement("div");
-      msgDiv.className = `nexa-message ${role}`;
-      msgDiv.innerHTML = formatMessageText(content);
-      messagesContainer.appendChild(msgDiv);
-      scrollToBottom();
-    }
-
-    // Intercept clicks on quick-reply time buttons (.chat-time-btn)
-    messagesContainer.addEventListener("click", function (e) {
-      const btn = e.target.closest(".chat-time-btn");
-      if (!btn) return;
-
-      e.preventDefault();
-      const timePayload = btn.getAttribute("data-time");
-      if (!timePayload || isAwaitingResponse) return;
-
-      // Disable button immediately so it cannot be double-clicked
-      btn.disabled = true;
-
-      // Also disable sibling buttons in this message
-      const parentMessage = btn.closest(".nexa-message");
-      if (parentMessage) {
-        const siblingButtons = parentMessage.querySelectorAll(".chat-time-btn");
-        siblingButtons.forEach(function (button) {
-          button.disabled = true;
-          button.style.opacity = "0.5";
-          button.style.cursor = "not-allowed";
-        });
-      }
-
-      // Automatically trigger sending only the data-time value
-      sendMessage(timePayload);
-    });
-
-    // 5. Typing indicator
-    function showTypingIndicator() {
-      const typingDiv = document.createElement("div");
-      typingDiv.className = "nexa-typing";
-      typingDiv.id = "nexa-typing-indicator";
-      typingDiv.innerHTML = `
-        <div class="nexa-dot"></div>
-        <div class="nexa-dot"></div>
-        <div class="nexa-dot"></div>
-      `;
-      messagesContainer.appendChild(typingDiv);
-      scrollToBottom();
-    }
-
-    function removeTypingIndicator() {
-      const indicator = document.getElementById("nexa-typing-indicator");
-      if (indicator) {
-        indicator.remove();
-      }
-    }
-
-    function scrollToBottom() {
-      messagesContainer.scrollTop = messagesContainer.scrollHeight;
-    }
-
-    // 6. Send message workflow
-    async function sendMessage(textToSend) {
-      const userText = textToSend.trim();
-      if (!userText || isAwaitingResponse) return;
-
-      // Display user message in UI
-      addMessage("user", userText);
-      chatInput.value = "";
-      isAwaitingResponse = true;
-
-      // Show typing indicator
-      showTypingIndicator();
-
-      try {
-        const payload = {
-          message: userText,
-          history: chatHistory,
-        };
-
-        const response = await fetch(API_URL, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(payload),
-        });
-
-        if (!response.ok) {
-          throw new Error(`Server returned status: ${response.status}`);
-        }
-
-        const data = await response.json();
-        removeTypingIndicator();
-
-        const botReply = data.reply || "Thank you for reaching out. Let me note that down.";
-        addMessage("assistant", botReply);
-
-        // Update conversation history for ongoing context
-        chatHistory.push({ role: "user", content: userText });
-        chatHistory.push({ role: "assistant", content: botReply });
-      } catch (err) {
-        console.error("Nexabroad Chat Error:", err);
-        removeTypingIndicator();
-        addMessage(
-          "assistant",
-          "I'm having trouble connecting right now. Please try again or email us directly at contact@nexabroad.com."
-        );
-      } finally {
-        isAwaitingResponse = false;
-        scrollToBottom();
-      }
-    }
-
-    // Handle Form Submission
+    // 4. Handle Form Submission
     chatForm.addEventListener("submit", function (e) {
       e.preventDefault();
       sendMessage(chatInput.value);

@@ -215,17 +215,17 @@
   font-weight: 500;
 }
 
-/* Quick-Reply Time Slot Buttons (Teal Pill Button) */
+/* Quick-Reply Time Slot Buttons (Teal Button, White Text, Rounded Corners) */
 .chat-time-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   margin: 6px 6px 6px 0;
   padding: 8px 16px;
-  background-color: var(--nexa-teal); /* Nexabroad Teal: #00A896 */
+  background-color: var(--nexa-teal); /* #00A896 */
   color: #FFFFFF;
   border: none;
-  border-radius: 9999px; /* Pill Shape */
+  border-radius: 20px; /* Rounded corners */
   font-size: 13px;
   font-weight: 600;
   font-family: inherit;
