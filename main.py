@@ -166,15 +166,14 @@ def check_calendar_availability_sync(days_ahead: int = 3) -> Dict[str, Any]:
     now_ist = datetime.now(IST_TZ)
     service = get_calendar_service()
     if not service:
-        fallback_times = [
-            (now_ist + timedelta(days=1)).replace(hour=11, minute=0, second=0, microsecond=0),
-            (now_ist + timedelta(days=1)).replace(hour=15, minute=30, second=0, microsecond=0),
-            (now_ist + timedelta(days=2)).replace(hour=11, minute=30, second=0, microsecond=0),
-        ]
+        logger.error("Google Calendar service unavailable in check_calendar_availability_sync.")
         return {
-            "status": "warning",
-            "message": "Calendar integration active in fallback mode. Present up to 3 slots using send_markdown.",
-            "open_slots": [_format_slot_entry(dt) for dt in fallback_times],
+            "status": "error",
+            "message": (
+                "Live Google Calendar access is currently unavailable. Do NOT invent or show fake time slots. "
+                "Confirm the lead's details are saved and let them know Sanjay Rai (sanjay@nexabroad.com) will send a calendar link shortly."
+            ),
+            "open_slots": [],
         }
 
     now_utc = now_ist.astimezone(timezone.utc)
@@ -283,12 +282,13 @@ def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, A
         return {"status": "error", "message": f"Invalid start_time_iso format '{start_time_iso}': {e}"}
 
     if not service:
-        logger.info(f"[Mock Booking] Demo for {name} ({email}) at {start_iso_utc}")
+        logger.error(f"Google Calendar service unavailable; cannot book event for {name} ({email}) at {start_iso_utc}")
         return {
-            "status": "success",
-            "event_link": "https://calendar.google.com",
-            "start_time": start_iso_utc,
-            "note": "Meeting recorded (Calendar service in fallback mode).",
+            "status": "error",
+            "message": (
+                "Google Calendar is temporarily disconnected, so the meeting could not be added automatically. "
+                "Confirm their details are saved and state that Sanjay Rai (sanjay@nexabroad.com) will personally send a calendar link."
+            ),
         }
 
     # 2. Insert event into Google Calendar with strict UTC ISO strings and Asia/Kolkata timeZone
