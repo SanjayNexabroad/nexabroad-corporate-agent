@@ -11,7 +11,7 @@
 
   // Initial welcome message from Nexa
   const WELCOME_MESSAGE =
-    "Hello! Welcome to Nexabroad. To ensure I connect you with the right solutions and team, are you inquiring on behalf of an Overseas Education / Study-Abroad Consultancy, or a K-12 School?";
+    "Hello! Welcome to Nexabroad. What kind of business or organization are you looking to deploy a 24/7 AI Helpdesk or automation agent for?";
 
   // Global references
   let messagesContainer = null;
@@ -180,8 +180,8 @@
           <div class="nexa-header-info">
             <div class="nexa-avatar">N</div>
             <div class="nexa-header-titles">
-              <h4>Nexa Solutions Advisor</h4>
-              <p>Nexabroad Corporate Triage</p>
+              <h4>Nexa AI Solutions Advisor</h4>
+              <p>Nexabroad AI Agent Specialist</p>
             </div>
           </div>
           <button class="nexa-close-btn" id="nexa-close-btn" aria-label="Close Chat">
