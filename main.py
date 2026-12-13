@@ -111,6 +111,11 @@ class ClientModel(Base):
     trial_ends_at = Column(DateTime(timezone=True), nullable=True)
     white_label = Column(Boolean, default=False, nullable=False)
     ad_webhook_secret = Column(String(64), nullable=True)
+    razorpay_customer_id = Column(String(100), nullable=True, index=True)
+    razorpay_subscription_id = Column(String(100), nullable=True, index=True)
+    razorpay_plan_id = Column(String(100), nullable=True)
+    next_billing_at = Column(DateTime(timezone=True), nullable=True)
+    billing_alert_sent_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
 
@@ -213,6 +218,11 @@ def run_schema_migrations() -> None:
             ("trial_ends_at", "TIMESTAMP WITH TIME ZONE" if not DATABASE_URL.startswith("sqlite") else "DATETIME"),
             ("white_label", "BOOLEAN DEFAULT FALSE" if not DATABASE_URL.startswith("sqlite") else "BOOLEAN DEFAULT 0"),
             ("ad_webhook_secret", "VARCHAR(64)"),
+            ("razorpay_customer_id", "VARCHAR(100)"),
+            ("razorpay_subscription_id", "VARCHAR(100)"),
+            ("razorpay_plan_id", "VARCHAR(100)"),
+            ("next_billing_at", "TIMESTAMP WITH TIME ZONE" if not DATABASE_URL.startswith("sqlite") else "DATETIME"),
+            ("billing_alert_sent_at", "TIMESTAMP WITH TIME ZONE" if not DATABASE_URL.startswith("sqlite") else "DATETIME"),
             ("created_at", "TIMESTAMP WITH TIME ZONE" if not DATABASE_URL.startswith("sqlite") else "DATETIME"),
         ],
         "leads": [
@@ -361,7 +371,7 @@ def is_client_allowed(db: Session, tenant: ClientModel) -> bool:
     """Checks subscription & 14-day trial validity, auto-expiring overdue trials."""
     if not tenant.is_active:
         return False
-    if tenant.subscription_status in ("expired", "cancelled", "paused"):
+    if tenant.subscription_status in ("expired", "cancelled", "paused", "halted"):
         return False
     if tenant.subscription_status == "trialing" and tenant.trial_ends_at:
         trial_end = tenant.trial_ends_at
@@ -1192,6 +1202,7 @@ app.add_middleware(
 
 from portal_auth import build_auth_router
 from portal_api import build_portal_router
+from billing_razorpay import build_billing_router
 
 auth_router, get_current_client = build_auth_router(
     engine=engine,
@@ -1211,8 +1222,18 @@ portal_router = build_portal_router(
     ChatEventModel=ChatEventModel,
     is_default_client_fn=lambda c: getattr(c, "widget_key", None) == DEFAULT_WIDGET_KEY,
 )
+billing_router = build_billing_router(
+    engine=engine,
+    Base=Base,
+    get_db=get_db,
+    get_current_client=get_current_client,
+    ClientModel=ClientModel,
+    SpecialistModel=SpecialistModel,
+    is_default_client_fn=lambda c: getattr(c, "widget_key", None) == DEFAULT_WIDGET_KEY,
+)
 app.include_router(auth_router)
 app.include_router(portal_router)
+app.include_router(billing_router)
 
 class ChatMessage(BaseModel):
     role: str

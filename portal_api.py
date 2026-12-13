@@ -347,6 +347,8 @@ def build_portal_router(
             "subscription_status": client.subscription_status,
             "trial_ends_at": _iso_or_none(client.trial_ends_at),
             "trial_days_left": trial_days_left,
+            "next_billing_at": _iso_or_none(getattr(client, "next_billing_at", None)),
+            "has_razorpay_subscription": bool(getattr(client, "razorpay_subscription_id", None)),
             "white_label": bool(client.white_label),
             "is_active": bool(client.is_active),
             "is_default_client": bool(is_default_client_fn(client)),
@@ -369,7 +371,7 @@ def build_portal_router(
             else None,
             "ai_summary": lead.ai_summary,
             "notes": lead.notes,
-            "meeting_time": lead.meeting_time,
+            "meeting_time": _iso_or_none(lead.meeting_time),
             "meet_link": lead.meet_link,
             "next_followup_at": _iso_or_none(lead.next_followup_at),
             "is_overdue": _is_lead_overdue(lead, now),
@@ -432,7 +434,7 @@ def build_portal_router(
 
         leads_captured = len(leads)
         auto_booked_demos = sum(
-            1 for l in leads if l.status == "Booked" or (l.meeting_time and str(l.meeting_time).strip())
+            1 for l in leads if l.status == "Booked" or l.meeting_time is not None
         )
         overdue_followups = sum(1 for l in leads if _is_lead_overdue(l, now))
         closed_won = sum(1 for l in leads if l.status == "Won")
@@ -511,7 +513,7 @@ def build_portal_router(
         lead = LeadModel(
             client_id=current_client.id,
             name=payload.name.strip(),
-            email=(payload.email or "").strip() or None,
+            email=(payload.email or "").strip(),
             phone=(payload.phone or "").strip() or None,
             institution=(payload.institution or "").strip() or None,
             interest_area=(payload.interest_area or "").strip() or None,
@@ -559,7 +561,10 @@ def build_portal_router(
         elif payload.next_followup_at is not None:
             lead.next_followup_at = _parse_optional_iso(payload.next_followup_at, "next_followup_at")
 
-        for field in ("name", "email", "phone", "institution", "interest_area", "notes", "meeting_time", "meet_link"):
+        if payload.meeting_time is not None:
+            lead.meeting_time = _parse_optional_iso(payload.meeting_time, "meeting_time")
+
+        for field in ("name", "email", "phone", "institution", "interest_area", "notes", "meet_link"):
             val = getattr(payload, field)
             if val is not None:
                 setattr(lead, field, val.strip() if isinstance(val, str) else val)

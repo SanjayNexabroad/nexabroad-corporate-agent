@@ -531,6 +531,7 @@
         <button class="tab-btn" data-tab="kb">Knowledge Base &amp; Live Test</button>
         <button class="tab-btn" data-tab="specialists">Team &amp; Specialists</button>
         <button class="tab-btn" data-tab="settings">Widget Setup &amp; Embed</button>
+        <button class="tab-btn" data-tab="billing">Billing &amp; Plan</button>
       </nav>
 
       <!-- TAB 1: LEADS & BOOKINGS HUB -->
@@ -768,6 +769,22 @@
             </div>
           </div>
         </div>
+      </section>
+
+      <!-- TAB 5: BILLING & PLAN -->
+      <section id="tab-billing" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Current Workspace Subscription</h2>
+            <span id="billStatusBadge" class="badge badge-light">—</span>
+          </div>
+          <p id="billSummaryText" style="font-size:14px; color:var(--text); margin:0 0 12px;"></p>
+          <div id="billCancelWrap" class="hidden">
+            <button id="btnCancelSub" class="btn btn-danger btn-sm">Cancel Autopay (End of Current Cycle)</button>
+          </div>
+        </div>
+
+        <div id="billingPlansGrid" class="form-grid-2"></div>
       </section>
     </main>
   </div>
@@ -1477,11 +1494,132 @@
         toast("Standalone chat link copied");
       });
 
+      // ---- BILLING & RAZORPAY AUTOPAY ----
+      function loadRazorpaySdk() {
+        return new Promise((resolve, reject) => {
+          if (window.Razorpay) return resolve(window.Razorpay);
+          const s = document.createElement("script");
+          s.src = "https://checkout.razorpay.com/v1/checkout.js";
+          s.onload = () => resolve(window.Razorpay);
+          s.onerror = () => reject(new Error("Could not load Razorpay Checkout script."));
+          document.head.appendChild(s);
+        });
+      }
+
+      async function startSubscriptionCheckout(planTier) {
+        try {
+          const data = await apiFetch("/api/portal/billing/subscribe", {
+            method: "POST",
+            body: JSON.stringify({ plan_tier: planTier }),
+          });
+          await loadRazorpaySdk();
+          const rzp = new window.Razorpay({
+            key: data.key_id,
+            subscription_id: data.subscription_id,
+            name: "Nexabroad AI Helpdesk",
+            description: data.plan.name + " (Monthly Autopay)",
+            prefill: data.prefill || {},
+            theme: { color: "#00A896" },
+            handler: async function (resp) {
+              try {
+                await apiFetch("/api/billing/verify-payment", {
+                  method: "POST",
+                  body: JSON.stringify({
+                    razorpay_payment_id: resp.razorpay_payment_id,
+                    razorpay_subscription_id: resp.razorpay_subscription_id,
+                    razorpay_signature: resp.razorpay_signature,
+                  }),
+                });
+                toast("Subscription activated!");
+                await Promise.all([loadOverview(), loadBilling(), loadSettings()]);
+              } catch (err) {
+                toast("Verification error: " + err.message);
+              }
+            },
+          });
+          rzp.open();
+        } catch (err) {
+          toast(err.message);
+        }
+      }
+
+      async function loadBilling() {
+        const c = state.client;
+        if (!c) return;
+        const status = (c.subscription_status || "trialing").toUpperCase();
+        const tierLabel = (c.plan_tier || "starter").replace("_", "-").toUpperCase();
+        $("billStatusBadge").textContent = tierLabel + " • " + status;
+        $("billStatusBadge").className = "badge " + (status === "ACTIVE" ? "badge-ok" : status === "TRIALING" ? "badge-teal" : "badge-danger");
+
+        if (c.is_default_client) {
+          $("billSummaryText").textContent = "Primary Nexabroad internal workspace — always active (no billing required).";
+          $("billCancelWrap").classList.add("hidden");
+          $("billingPlansGrid").innerHTML = "";
+          return;
+        }
+
+        let summary = `Plan: ${tierLabel} (${status}). `;
+        if (c.next_billing_at) {
+          summary += `Next billing date: ${new Date(c.next_billing_at).toLocaleDateString()}.`;
+        } else if (c.trial_ends_at && status === "TRIALING") {
+          summary += `Free trial ends on ${new Date(c.trial_ends_at).toLocaleDateString()}. Add UPI/Card autopay anytime to keep your trial uninterrupted.`;
+        } else if (status === "EXPIRED" || status === "HALTED" || status === "CANCELLED") {
+          summary += "Your widget is currently paused. Activate a plan below to restore live chats immediately.";
+        }
+        $("billSummaryText").textContent = summary;
+        $("billCancelWrap").classList.toggle("hidden", !(c.has_razorpay_subscription && (status === "ACTIVE" || status === "TRIALING")));
+
+        try {
+          const catalog = await apiFetch("/api/billing/plans");
+          $("billingPlansGrid").innerHTML = (catalog.plans || []).map((p) => {
+            const isCurrent = (c.plan_tier === p.tier && status === "ACTIVE");
+            const featuresHtml = (p.features || []).map((f) => `<li>${esc(f)}</li>`).join("");
+            const btnDisabled = isCurrent || !p.checkout_ready;
+            const btnLabel = isCurrent
+              ? "Current Active Plan"
+              : (!p.checkout_ready ? "Billing Setup Pending" : `Start / Upgrade — ₹${p.amount_inr}/mo`);
+            return `
+              <div class="card">
+                <div class="card-header">
+                  <h3 class="card-title">${esc(p.name)}</h3>
+                  <span class="badge badge-light">₹${p.amount_inr}/mo</span>
+                </div>
+                <ul style="margin:0 0 16px; padding-left:18px; font-size:13px; color:var(--muted);">${featuresHtml}</ul>
+                <button class="btn ${p.white_label ? "btn-navy" : "btn-primary"} btn-block btn-plan-checkout"
+                        data-tier="${esc(p.tier)}" ${btnDisabled ? "disabled" : ""}>
+                  ${esc(btnLabel)}
+                </button>
+              </div>
+            `;
+          }).join("");
+
+          $("billingPlansGrid").querySelectorAll(".btn-plan-checkout").forEach((btn) => {
+            btn.addEventListener("click", () => startSubscriptionCheckout(btn.dataset.tier));
+          });
+        } catch (err) {
+          $("billingPlansGrid").innerHTML = `<div class="alert alert-err">${esc(err.message)}</div>`;
+        }
+      }
+
+      $("btnCancelSub").addEventListener("click", async () => {
+        if (!confirm("Cancel autopay at the end of your current billing cycle?")) return;
+        try {
+          await apiFetch("/api/portal/billing/cancel", {
+            method: "POST",
+            body: JSON.stringify({ cancel_at_cycle_end: true }),
+          });
+          toast("Subscription cancellation scheduled at cycle end");
+          await Promise.all([loadOverview(), loadBilling()]);
+        } catch (err) {
+          toast("Cancel error: " + err.message);
+        }
+      });
+
       async function initPortal() {
         $("authView").classList.add("hidden");
         $("portalView").classList.remove("hidden");
         await loadOverview();
-        await Promise.all([loadSpecialists(), loadLeads(), loadKnowledge(), loadSettings()]);
+        await Promise.all([loadSpecialists(), loadLeads(), loadKnowledge(), loadSettings(), loadBilling()]);
       }
 
       if (state.token) {

@@ -63,22 +63,14 @@ def verify_access_token(token: str) -> Optional[Dict[str, Any]]:
         return None
 
 
-async def send_otp_email(recipient_email: str, code: str) -> bool:
-    """Sends a 6-digit login OTP via Resend HTTPS API."""
+async def send_resend_email(recipient_email: str, subject: str, html_body: str) -> bool:
+    """Sends a transactional HTML email via Resend HTTPS API."""
     api_key = (os.getenv("RESEND_API_KEY") or "").strip()
     from_email = (os.getenv("RESEND_FROM_EMAIL") or "Nexabroad <noreply@nexabroad.com>").strip()
     if not api_key:
-        logger.warning(f"RESEND_API_KEY not configured. OTP generated for {recipient_email} (not emailed).")
+        logger.warning(f"RESEND_API_KEY not configured. Email '{subject}' for {recipient_email} skipped.")
         return False
 
-    html_body = (
-        "<div style='font-family:sans-serif;max-width:480px;margin:auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;'>"
-        "<h2 style='color:#1A2B4C;margin-top:0;'>Your Nexabroad Dashboard Code</h2>"
-        "<p style='color:#334155;'>Enter this 6-digit verification code to sign in to your AI Helpdesk portal:</p>"
-        f"<div style='font-size:32px;font-weight:700;letter-spacing:6px;color:#00A896;padding:12px 0;'>{code}</div>"
-        "<p style='color:#64748b;font-size:13px;'>This code expires in 10 minutes. If you didn't request this, ignore this email.</p>"
-        "</div>"
-    )
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
             res = await client.post(
@@ -87,7 +79,7 @@ async def send_otp_email(recipient_email: str, code: str) -> bool:
                 json={
                     "from": from_email,
                     "to": [recipient_email],
-                    "subject": f"{code} is your Nexabroad login code",
+                    "subject": subject,
                     "html": html_body,
                 },
             )
@@ -96,13 +88,98 @@ async def send_otp_email(recipient_email: str, code: str) -> bool:
                 return False
             return True
     except Exception as exc:
-        logger.error(f"Failed sending OTP email via Resend: {exc}")
+        logger.error(f"Failed sending email via Resend: {exc}")
         return False
+
+
+async def send_otp_email(recipient_email: str, code: str) -> bool:
+    """Sends a 6-digit login OTP via Resend HTTPS API."""
+    html_body = (
+        "<div style='font-family:sans-serif;max-width:480px;margin:auto;padding:24px;border:1px solid #e2e8f0;border-radius:12px;'>"
+        "<h2 style='color:#1A2B4C;margin-top:0;'>Your Nexabroad Dashboard Code</h2>"
+        "<p style='color:#334155;'>Enter this 6-digit verification code to sign in to your AI Helpdesk portal:</p>"
+        f"<div style='font-size:32px;font-weight:700;letter-spacing:6px;color:#00A896;padding:12px 0;'>{code}</div>"
+        "<p style='color:#64748b;font-size:13px;'>This code expires in 10 minutes. If you didn't request this, ignore this email.</p>"
+        "</div>"
+    )
+    return await send_resend_email(recipient_email, f"{code} is your Nexabroad login code", html_body)
 
 
 def _slugify(text: str) -> str:
     clean = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
     return clean[:50] or "workspace"
+
+
+def provision_workspace_for_email(
+    db: Session,
+    ClientModel: Any,
+    SpecialistModel: Any,
+    email: str,
+    organization_name: Optional[str] = None,
+    plan_tier: str = "starter",
+    subscription_status: str = "trialing",
+    trial_days: Optional[int] = 14,
+    white_label: bool = False,
+) -> Any:
+    """Returns existing workspace for owner_email or provisions a new tenant + starter specialist."""
+    norm_email = (email or "").strip().lower()
+    existing = (
+        db.query(ClientModel)
+        .filter(ClientModel.owner_email == norm_email)
+        .order_by(ClientModel.id.asc())
+        .first()
+    )
+    if existing:
+        return existing
+
+    default_org = (organization_name or "").strip() or norm_email.split("@", 1)[0].replace(".", " ").title()
+    base_slug = _slugify(default_org)
+    slug = base_slug
+    suffix = 1
+    while db.query(ClientModel).filter(ClientModel.slug == slug).first():
+        suffix += 1
+        slug = f"{base_slug}-{suffix}"
+
+    trial_end = (datetime.now(timezone.utc) + timedelta(days=trial_days)) if trial_days else None
+    client_row = ClientModel(
+        name=default_org,
+        is_active=True,
+        widget_key=f"nx_{uuid.uuid4().hex[:16]}",
+        slug=slug,
+        owner_email=norm_email,
+        brand_title=f"{default_org} Helpdesk",
+        brand_subtitle="24/7 AI Assistant",
+        primary_color="#1A2B4C",
+        accent_color="#00A896",
+        welcome_message=f"Hello! Welcome to {default_org}. How can I help you today?",
+        plan_tier=plan_tier,
+        subscription_status=subscription_status,
+        trial_ends_at=trial_end,
+        white_label=bool(white_label),
+        ad_webhook_secret=uuid.uuid4().hex,
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(client_row)
+    db.commit()
+    db.refresh(client_row)
+
+    db.add(
+        SpecialistModel(
+            client_id=client_row.id,
+            name=default_org,
+            role="Primary Advisor",
+            keywords="demo, pricing, consultation, booking",
+            email=norm_email,
+            calendar_id="primary",
+            available_start_hour=10,
+            available_end_hour=18,
+            is_active=True,
+            created_at=datetime.now(timezone.utc),
+        )
+    )
+    db.commit()
+    logger.info(f"Provisioned new workspace ID {client_row.id} ({subscription_status}) for {norm_email}.")
+    return client_row
 
 
 def build_auth_router(engine, Base, get_db, ClientModel, SpecialistModel, is_sqlite: bool = False):
@@ -221,61 +298,13 @@ def build_auth_router(engine, Base, get_db, ClientModel, SpecialistModel, is_sql
         db.commit()
 
         # Locate existing workspace by owner_email, or auto-provision a 14-day trial workspace
-        client_row = (
-            db.query(ClientModel)
-            .filter(ClientModel.owner_email == email)
-            .order_by(ClientModel.id.asc())
-            .first()
+        client_row = provision_workspace_for_email(
+            db=db,
+            ClientModel=ClientModel,
+            SpecialistModel=SpecialistModel,
+            email=email,
+            organization_name=payload.organization_name,
         )
-        if not client_row:
-            default_org = (payload.organization_name or "").strip() or email.split("@", 1)[0].replace(".", " ").title()
-            base_slug = _slugify(default_org)
-            slug = base_slug
-            suffix = 1
-            while db.query(ClientModel).filter(ClientModel.slug == slug).first():
-                suffix += 1
-                slug = f"{base_slug}-{suffix}"
-
-            widget_key = f"nx_{uuid.uuid4().hex[:16]}"
-            client_row = ClientModel(
-                name=default_org,
-                is_active=True,
-                widget_key=widget_key,
-                slug=slug,
-                owner_email=email,
-                brand_title=f"{default_org} Helpdesk",
-                brand_subtitle="24/7 AI Assistant",
-                primary_color="#1A2B4C",
-                accent_color="#00A896",
-                welcome_message=f"Hello! Welcome to {default_org}. How can I help you today?",
-                plan_tier="starter",
-                subscription_status="trialing",
-                trial_ends_at=datetime.now(timezone.utc) + timedelta(days=14),
-                white_label=False,
-                ad_webhook_secret=uuid.uuid4().hex,
-                created_at=datetime.now(timezone.utc),
-            )
-            db.add(client_row)
-            db.commit()
-            db.refresh(client_row)
-
-            # Seed owner as initial specialist for instant calendar routing
-            db.add(
-                SpecialistModel(
-                    client_id=client_row.id,
-                    name=default_org,
-                    role="Primary Advisor",
-                    keywords="demo, pricing, consultation, booking",
-                    email=email,
-                    calendar_id="primary",
-                    available_start_hour=10,
-                    available_end_hour=18,
-                    is_active=True,
-                    created_at=datetime.now(timezone.utc),
-                )
-            )
-            db.commit()
-            logger.info(f"Provisioned new 14-day trial workspace ID {client_row.id} for {email}.")
 
         access_token = create_access_token(client_row.id, email)
         return {
