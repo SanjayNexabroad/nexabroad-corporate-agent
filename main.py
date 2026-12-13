@@ -169,6 +169,8 @@ class LeadModel(Base):
     meeting_time = Column(DateTime(timezone=True), nullable=True)
     meet_link = Column(Text, nullable=True)
     next_followup_at = Column(DateTime(timezone=True), nullable=True)
+    reminder_sent_at = Column(DateTime(timezone=True), nullable=True)
+    ad_campaign = Column(String(255), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
 
@@ -236,6 +238,8 @@ def run_schema_migrations() -> None:
             ("meeting_time", "TIMESTAMP WITH TIME ZONE" if not DATABASE_URL.startswith("sqlite") else "DATETIME"),
             ("meet_link", "TEXT"),
             ("next_followup_at", "TIMESTAMP WITH TIME ZONE" if not DATABASE_URL.startswith("sqlite") else "DATETIME"),
+            ("reminder_sent_at", "TIMESTAMP WITH TIME ZONE" if not DATABASE_URL.startswith("sqlite") else "DATETIME"),
+            ("ad_campaign", "VARCHAR(255)"),
         ],
         "chat_events": [
             ("client_id", "INTEGER"),
@@ -1203,6 +1207,7 @@ app.add_middleware(
 from portal_auth import build_auth_router
 from portal_api import build_portal_router
 from billing_razorpay import build_billing_router
+from ad_watchdog import build_ad_watchdog_router
 
 auth_router, get_current_client = build_auth_router(
     engine=engine,
@@ -1231,9 +1236,19 @@ billing_router = build_billing_router(
     SpecialistModel=SpecialistModel,
     is_default_client_fn=lambda c: getattr(c, "widget_key", None) == DEFAULT_WIDGET_KEY,
 )
+ad_router = build_ad_watchdog_router(
+    get_db=get_db,
+    get_current_client=get_current_client,
+    ClientModel=ClientModel,
+    SpecialistModel=SpecialistModel,
+    LeadModel=LeadModel,
+    is_client_allowed_fn=is_client_allowed,
+    is_default_client_fn=lambda c: getattr(c, "widget_key", None) == DEFAULT_WIDGET_KEY,
+)
 app.include_router(auth_router)
 app.include_router(portal_router)
 app.include_router(billing_router)
+app.include_router(ad_router)
 
 class ChatMessage(BaseModel):
     role: str
@@ -1605,6 +1620,15 @@ def serve_portal_app():
     if not os.path.exists(portal_path):
         raise HTTPException(status_code=404, detail="Portal UI not found.")
     return FileResponse(portal_path, media_type="text/html; charset=utf-8")
+
+
+@app.get("/subscribe", response_class=HTMLResponse)
+def serve_public_subscribe():
+    """Serves the public 14-day trial & Razorpay autopay checkout page."""
+    sub_path = os.path.join(BASE_DIR, "subscribe.html")
+    if not os.path.exists(sub_path):
+        raise HTTPException(status_code=404, detail="Subscribe page not found.")
+    return FileResponse(sub_path, media_type="text/html; charset=utf-8")
 
 
 @app.get("/widget.js")

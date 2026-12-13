@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Start Your 14-Day Free Trial — Nexa AI Helpdesk</title>
+  <style>
+    :root {
+      --navy: #1A2B4C;
+      --teal: #00A896;
+      --bg: #F8FAFC;
+      --border: #E2E8F0;
+      --text: #1E293B;
+      --muted: #64748B;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: linear-gradient(155deg, var(--navy) 0%, #0F172A 100%);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 28px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .card {
+      width: 100%;
+      max-width: 680px;
+      background: #fff;
+      border-radius: 16px;
+      padding: 32px;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.3);
+    }
+    .pill {
+      display: inline-block;
+      background: rgba(0, 168, 150, 0.12);
+      color: var(--teal);
+      font-weight: 700;
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+    h1 { margin: 0 0 8px; color: var(--navy); font-size: 24px; }
+    p.sub { margin: 0 0 22px; color: var(--muted); font-size: 14px; }
+    .plans {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    .plan-opt {
+      border: 2px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .plan-opt.selected {
+      border-color: var(--teal);
+      background: #F0FDFA;
+    }
+    .plan-name { font-weight: 700; color: var(--navy); font-size: 15px; }
+    .plan-price { font-weight: 800; color: var(--teal); font-size: 20px; margin: 4px 0; }
+    .plan-desc { font-size: 12px; color: var(--muted); }
+    label { display: block; font-size: 13px; font-weight: 600; color: var(--navy); margin-bottom: 6px; }
+    input {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 14px;
+      margin-bottom: 14px;
+    }
+    .btn {
+      width: 100%;
+      padding: 13px 18px;
+      background: var(--teal);
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .alert {
+      padding: 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      margin-bottom: 14px;
+      display: none;
+    }
+    .alert-err { display: block; background: #FEF2F2; color: #DC2626; border: 1px solid #FECACA; }
+    .code-box {
+      background: #0F172A;
+      color: #E2E8F0;
+      padding: 12px;
+      border-radius: 8px;
+      font-family: monospace;
+      font-size: 12px;
+      word-break: break-all;
+      margin: 10px 0 16px;
+    }
+    @media (max-width: 600px) {
+      .plans { grid-template-columns: 1fr; }
+      .card { padding: 22px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div id="checkoutFormWrap">
+      <span class="pill">14-Day Free Trial • ₹0 Today • Go Live in 10 Seconds</span>
+      <h1>Deploy Nexa AI Helpdesk on Your Website</h1>
+      <p class="sub">Stop losing paid ad leads and after-hours enquiries. Authorize autopay now — pay ₹0 during your 14-day trial and cancel anytime.</p>
+
+      <div id="subErr" class="alert"></div>
+
+      <div class="plans">
+        <div class="plan-opt selected" data-tier="starter">
+          <div class="plan-name">Starter SaaS</div>
+          <div class="plan-price">₹2,999<span style="font-size:12px; color:#64748B;">/mo</span></div>
+          <div class="plan-desc">24/7 AI Helpdesk, KB Uploader, Calendar Booking &amp; Leads Hub</div>
+        </div>
+        <div class="plan-opt" data-tier="white_label">
+          <div class="plan-name">White-Label Pro</div>
+          <div class="plan-price">₹7,999<span style="font-size:12px; color:#64748B;">/mo</span></div>
+          <div class="plan-desc">100% White-Label (your brand only) + Multi-Specialist Routing</div>
+        </div>
+      </div>
+
+      <label for="orgName">Business / Organization Name *</label>
+      <input type="text" id="orgName" placeholder="e.g., Horizon Realty / Apex Dental Clinic" />
+
+      <label for="ownerEmail">Work Email (for Portal Login &amp; Calendar) *</label>
+      <input type="email" id="ownerEmail" placeholder="you@company.com" />
+
+      <label for="ownerPhone">WhatsApp / Phone Number (Optional)</label>
+      <input type="text" id="ownerPhone" placeholder="+91 98XXXXXXXX" />
+
+      <button id="btnStartTrial" class="btn">Start 14-Day Free Trial (₹0 Today)</button>
+    </div>
+
+    <div id="successWrap" style="display:none;">
+      <span class="pill">Workspace Provisioned &amp; Active</span>
+      <h1>You Are Live! 🎉</h1>
+      <p class="sub">Paste this 1-line script before <code>&lt;/body&gt;</code> on your website, then open your Customer Portal to upload your Knowledge Base.</p>
+      <div id="outEmbedCode" class="code-box"></div>
+      <a id="outPortalLink" href="/app" class="btn" style="display:block; text-align:center; text-decoration:none;">Open Customer Portal (/app)</a>
+    </div>
+  </div>
+
+  <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+  <script>
+    (function () {
+      const API_BASE = window.location.origin;
+      let selectedTier = "starter";
+
+      document.querySelectorAll(".plan-opt").forEach((card) => {
+        card.addEventListener("click", () => {
+          document.querySelectorAll(".plan-opt").forEach((c) => c.classList.remove("selected"));
+          card.classList.add("selected");
+          selectedTier = card.dataset.tier;
+        });
+      });
+
+      function showErr(msg) {
+        const el = document.getElementById("subErr");
+        el.textContent = msg;
+        el.className = "alert alert-err";
+      }
+
+      document.getElementById("btnStartTrial").addEventListener("click", async () => {
+        const orgName = document.getElementById("orgName").value.trim();
+        const email = document.getElementById("ownerEmail").value.trim();
+        const phone = document.getElementById("ownerPhone").value.trim();
+        if (!orgName || !email) return showErr("Business Name and Work Email are required.");
+
+        const btn = document.getElementById("btnStartTrial");
+        btn.disabled = true;
+        document.getElementById("subErr").className = "alert";
+
+        try {
+          const res = await fetch(API_BASE + "/api/billing/public-subscribe", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              organization_name: orgName,
+              email,
+              phone: phone || null,
+              plan_tier: selectedTier,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Could not initialize checkout.");
+
+          const rzp = new window.Razorpay({
+            key: data.key_id,
+            subscription_id: data.subscription_id,
+            name: "Nexabroad AI Helpdesk",
+            description: data.plan.name + " (14-Day Free Trial)",
+            prefill: data.prefill || {},
+            theme: { color: "#00A896" },
+            handler: async function (resp) {
+              const verRes = await fetch(API_BASE + "/api/billing/verify-payment", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  razorpay_payment_id: resp.razorpay_payment_id,
+                  razorpay_subscription_id: resp.razorpay_subscription_id,
+                  razorpay_signature: resp.razorpay_signature,
+                }),
+              });
+              const ver = await verRes.json();
+              if (!verRes.ok) return showErr(ver.detail || "Payment verification failed.");
+
+              document.getElementById("checkoutFormWrap").style.display = "none";
+              document.getElementById("successWrap").style.display = "block";
+              document.getElementById("outEmbedCode").textContent =
+                `<link rel="stylesheet" href="${API_BASE}/widget.css">\n` +
+                `<script src="${API_BASE}/widget.js" data-widget-key="${ver.widget_key}" data-api-base="${API_BASE}" defer><\/script>`;
+              document.getElementById("outPortalLink").href = API_BASE + "/app";
+            },
+          });
+          rzp.open();
+        } catch (err) {
+          showErr(err.message);
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

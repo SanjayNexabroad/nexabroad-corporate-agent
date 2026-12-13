@@ -767,6 +767,20 @@
               </p>
               <div id="standaloneUrlBox" class="code-box"></div>
             </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">Inbound Paid Ad Webhook</h2>
+                <div style="display:flex; gap:6px;">
+                  <button id="btnCopyAdWebhook" class="btn btn-outline btn-sm">Copy URL</button>
+                  <button id="btnRotateAdWebhook" class="btn btn-danger btn-sm">Rotate Secret</button>
+                </div>
+              </div>
+              <p style="font-size:13px; color:var(--muted); margin-top:0;">
+                Connect Meta Lead Ads, Google Ads Forms, Justdial, Pabbly, or Zapier (POST JSON/form). Leads appear in your Hub &amp; receive an instant auto-reply booking link in &lt;10s:
+              </p>
+              <div id="adWebhookBox" class="code-box"></div>
+            </div>
           </div>
         </div>
       </section>
@@ -1615,11 +1629,36 @@
         }
       });
 
+      async function loadAdWebhook() {
+        try {
+          const data = await apiFetch("/api/portal/ad-webhook");
+          $("adWebhookBox").textContent = data.webhook_url_with_secret || "";
+        } catch (err) {
+          $("adWebhookBox").textContent = "Error loading webhook: " + err.message;
+        }
+      }
+
+      $("btnCopyAdWebhook").addEventListener("click", () => {
+        navigator.clipboard.writeText($("adWebhookBox").textContent);
+        toast("Inbound Ad Webhook URL copied");
+      });
+
+      $("btnRotateAdWebhook").addEventListener("click", async () => {
+        if (!confirm("Rotate your ad webhook secret? Existing ad zaps will need the new URL.")) return;
+        try {
+          const data = await apiFetch("/api/portal/ad-webhook/rotate", { method: "POST" });
+          $("adWebhookBox").textContent = data.webhook_url_with_secret || "";
+          toast("Ad webhook secret rotated");
+        } catch (err) {
+          toast("Rotate error: " + err.message);
+        }
+      });
+
       async function initPortal() {
         $("authView").classList.add("hidden");
         $("portalView").classList.remove("hidden");
         await loadOverview();
-        await Promise.all([loadSpecialists(), loadLeads(), loadKnowledge(), loadSettings(), loadBilling()]);
+        await Promise.all([loadSpecialists(), loadLeads(), loadKnowledge(), loadSettings(), loadBilling(), loadAdWebhook()]);
       }
 
       if (state.token) {
