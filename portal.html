@@ -1,0 +1,1493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nexa AI Helpdesk — Customer Portal</title>
+  <style>
+    :root {
+      --navy: #1A2B4C;
+      --navy-dark: #111D35;
+      --teal: #00A896;
+      --teal-dark: #008B7C;
+      --bg: #F8FAFC;
+      --card: #FFFFFF;
+      --border: #E2E8F0;
+      --text: #1E293B;
+      --muted: #64748B;
+      --danger: #DC2626;
+      --danger-bg: #FEF2F2;
+      --warn: #D97706;
+      --warn-bg: #FFFBEB;
+      --ok: #059669;
+      --ok-bg: #ECFDF5;
+      --radius: 12px;
+      --shadow: 0 2px 10px rgba(26, 43, 76, 0.06);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+
+    .hidden { display: none !important; }
+
+    /* Auth Screen */
+    .auth-wrap {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: linear-gradient(135deg, var(--navy) 0%, var(--navy-dark) 100%);
+    }
+    .auth-card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--card);
+      border-radius: 16px;
+      padding: 32px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+    }
+    .brand-mark {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 18px;
+      color: var(--navy);
+      margin-bottom: 8px;
+    }
+    .brand-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      background: var(--teal);
+      display: inline-block;
+    }
+    .auth-card h1 {
+      margin: 8px 0 6px;
+      font-size: 22px;
+      color: var(--navy);
+    }
+    .auth-card p.sub {
+      margin: 0 0 20px;
+      font-size: 14px;
+      color: var(--muted);
+    }
+
+    /* Form Controls */
+    label.lbl {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--navy);
+      margin-bottom: 6px;
+    }
+    input[type="text"],
+    input[type="email"],
+    input[type="number"],
+    input[type="url"],
+    input[type="datetime-local"],
+    input[type="color"],
+    select,
+    textarea {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 14px;
+      font-family: inherit;
+      color: var(--text);
+      background: #fff;
+      transition: border-color 0.15s;
+    }
+    input:focus, select:focus, textarea:focus {
+      outline: none;
+      border-color: var(--teal);
+      box-shadow: 0 0 0 3px rgba(0, 168, 150, 0.12);
+    }
+    input[type="color"] {
+      height: 40px;
+      padding: 4px;
+      cursor: pointer;
+    }
+    .field { margin-bottom: 14px; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: all 0.15s;
+      text-decoration: none;
+    }
+    .btn:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-primary { background: var(--teal); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--teal-dark); }
+    .btn-navy { background: var(--navy); color: #fff; }
+    .btn-navy:hover:not(:disabled) { background: var(--navy-dark); }
+    .btn-outline { background: #fff; color: var(--navy); border-color: var(--border); }
+    .btn-outline:hover:not(:disabled) { border-color: var(--navy); background: #F1F5F9; }
+    .btn-danger { background: var(--danger-bg); color: var(--danger); border-color: #FECACA; }
+    .btn-danger:hover:not(:disabled) { background: #FEE2E2; }
+    .btn-sm { padding: 6px 10px; font-size: 12px; border-radius: 6px; }
+    .btn-block { width: 100%; }
+
+    .alert {
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      margin-bottom: 14px;
+    }
+    .alert-info { background: #EFF6FF; color: #1E40AF; border: 1px solid #BFDBFE; }
+    .alert-err { background: var(--danger-bg); color: var(--danger); border: 1px solid #FECACA; }
+    .alert-ok { background: var(--ok-bg); color: var(--ok); border: 1px solid #A7F3D0; }
+
+    /* Top Header & Shell */
+    .topbar {
+      background: var(--navy);
+      color: #fff;
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .topbar-title {
+      font-size: 17px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .badge-teal { background: rgba(0, 168, 150, 0.2); color: #5EEAD4; border: 1px solid rgba(94, 234, 212, 0.35); }
+    .badge-light { background: #E2E8F0; color: var(--navy); }
+    .badge-ok { background: var(--ok-bg); color: var(--ok); }
+    .badge-warn { background: var(--warn-bg); color: var(--warn); }
+    .badge-danger { background: var(--danger-bg); color: var(--danger); }
+
+    .container {
+      max-width: 1260px;
+      margin: 0 auto;
+      padding: 20px 24px 48px;
+    }
+
+    /* Ad ROI Proof Strip */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 20px;
+    }
+    .kpi-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      box-shadow: var(--shadow);
+    }
+    .kpi-card.alert-overdue {
+      border-color: #FCA5A5;
+      background: #FFFBFB;
+    }
+    .kpi-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .kpi-val {
+      font-size: 28px;
+      font-weight: 800;
+      color: var(--navy);
+      margin: 4px 0 2px;
+    }
+    .kpi-card.alert-overdue .kpi-val { color: var(--danger); }
+    .kpi-hint { font-size: 12px; color: var(--muted); }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      gap: 8px;
+      border-bottom: 2px solid var(--border);
+      margin-bottom: 20px;
+      overflow-x: auto;
+    }
+    .tab-btn {
+      background: transparent;
+      border: none;
+      padding: 10px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--muted);
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+      margin-bottom: -2px;
+      white-space: nowrap;
+    }
+    .tab-btn.active {
+      color: var(--navy);
+      border-bottom-color: var(--teal);
+    }
+
+    /* Cards & Tables */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      box-shadow: var(--shadow);
+      margin-bottom: 18px;
+    }
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .card-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      color: var(--navy);
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+    .toolbar > * { flex: 0 1 auto; }
+    .toolbar .search-box { flex: 1 1 220px; }
+
+    .table-wrap { overflow-x: auto; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+      background: #F8FAFC;
+    }
+
+    /* Grids */
+    .split-2 {
+      display: grid;
+      grid-template-columns: 1.25fr 0.95fr;
+      gap: 18px;
+      align-items: start;
+    }
+    .form-grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    /* KB Items */
+    .kb-item {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 10px;
+      background: #fff;
+    }
+    .kb-item-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      margin-bottom: 6px;
+    }
+    .kb-snippet {
+      font-size: 13px;
+      color: #475569;
+      white-space: pre-wrap;
+      max-height: 110px;
+      overflow-y: auto;
+    }
+
+    /* Test Agent Mini Chatbox */
+    .test-chat-box {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: #fff;
+      display: flex;
+      flex-direction: column;
+      height: 560px;
+      overflow: hidden;
+      position: sticky;
+      top: 16px;
+    }
+    .test-chat-head {
+      background: var(--navy);
+      color: #fff;
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .test-chat-msgs {
+      flex: 1;
+      padding: 14px;
+      overflow-y: auto;
+      background: #F8FAFC;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .msg-bubble {
+      max-width: 86%;
+      padding: 10px 12px;
+      border-radius: 12px;
+      font-size: 13px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .msg-bot {
+      align-self: flex-start;
+      background: #fff;
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+    .msg-user {
+      align-self: flex-end;
+      background: var(--navy);
+      color: #fff;
+    }
+    .chat-time-btn {
+      display: inline-block;
+      margin: 6px 6px 2px 0;
+      padding: 6px 10px;
+      background: var(--teal);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chat-time-btn:disabled { opacity: 0.55; cursor: default; }
+    .test-chat-input {
+      display: flex;
+      gap: 8px;
+      padding: 10px;
+      border-top: 1px solid var(--border);
+      background: #fff;
+    }
+
+    .code-box {
+      background: #0F172A;
+      color: #E2E8F0;
+      padding: 12px;
+      border-radius: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-all;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: var(--navy);
+      color: #fff;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+      z-index: 9999;
+    }
+
+    @media (max-width: 960px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .split-2 { grid-template-columns: 1fr; }
+      .form-grid-2 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- AUTH SCREEN -->
+  <div id="authView" class="auth-wrap">
+    <div class="auth-card">
+      <div class="brand-mark"><span class="brand-dot"></span> Nexa AI Helpdesk</div>
+      <h1>Sign in to Your Workspace</h1>
+      <p class="sub">Enter your email for a 6-digit login code. New organizations automatically get a 14-day free trial.</p>
+
+      <div id="authAlert" class="alert hidden"></div>
+
+      <div id="otpStep1">
+        <div class="field">
+          <label class="lbl" for="authEmail">Work Email</label>
+          <input type="email" id="authEmail" placeholder="you@company.com" autocomplete="email" />
+        </div>
+        <div class="field">
+          <label class="lbl" for="authOrg">Organization Name (optional for existing accounts)</label>
+          <input type="text" id="authOrg" placeholder="e.g., Horizon Realty / BrightFuture Academy" />
+        </div>
+        <button id="btnRequestOtp" class="btn btn-primary btn-block">Send 6-Digit Login Code</button>
+      </div>
+
+      <div id="otpStep2" class="hidden">
+        <div class="field">
+          <label class="lbl" for="authCode">Enter 6-Digit Code</label>
+          <input type="text" id="authCode" placeholder="123456" maxlength="6" inputmode="numeric" />
+        </div>
+        <button id="btnVerifyOtp" class="btn btn-primary btn-block" style="margin-bottom:8px;">Verify & Open Dashboard</button>
+        <button id="btnBackEmail" class="btn btn-outline btn-block">Use Different Email</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PORTAL SHELL -->
+  <div id="portalView" class="hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="topbar-title">
+          <span class="brand-dot"></span>
+          <span id="hdrOrgName">Nexa Workspace</span>
+        </div>
+        <span id="hdrPlanBadge" class="badge badge-teal">Trial</span>
+        <span id="hdrEmail" style="font-size:13px; color:#CBD5E1;"></span>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <a id="hdrChatLink" href="#" target="_blank" class="btn btn-outline btn-sm">Open Standalone Chat</a>
+        <button id="btnLogout" class="btn btn-outline btn-sm">Sign Out</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <!-- Ad ROI Proof Strip -->
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Leads Captured</div>
+          <div id="kpiLeads" class="kpi-val">0</div>
+          <div class="kpi-hint">Total inquiries captured</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Auto-Booked Demos</div>
+          <div id="kpiBooked" class="kpi-val">0</div>
+          <div class="kpi-hint">Meetings scheduled automatically</div>
+        </div>
+        <div id="kpiOverdueCard" class="kpi-card">
+          <div class="kpi-label">Overdue Follow-Ups</div>
+          <div id="kpiOverdue" class="kpi-val">0</div>
+          <div class="kpi-hint">Unactioned &gt; 2h or past due</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Closed / Won</div>
+          <div id="kpiWon" class="kpi-val">0</div>
+          <div class="kpi-hint">Converted customers</div>
+        </div>
+      </section>
+
+      <!-- Navigation Tabs -->
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="leads">Leads &amp; Bookings Hub</button>
+        <button class="tab-btn" data-tab="kb">Knowledge Base &amp; Live Test</button>
+        <button class="tab-btn" data-tab="specialists">Team &amp; Specialists</button>
+        <button class="tab-btn" data-tab="settings">Widget Setup &amp; Embed</button>
+      </nav>
+
+      <!-- TAB 1: LEADS & BOOKINGS HUB -->
+      <section id="tab-leads" class="tab-panel">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Leads &amp; Bookings Command Hub</h2>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button id="btnToggleAddLead" class="btn btn-primary btn-sm">+ Add Lead</button>
+              <button id="btnExportCsv" class="btn btn-outline btn-sm">Export CSV</button>
+            </div>
+          </div>
+
+          <!-- Manual Lead Form -->
+          <div id="addLeadPanel" class="card hidden" style="background:#F8FAFC; margin-bottom:16px;">
+            <h3 style="margin:0 0 12px; font-size:14px; color:var(--navy);">Add Manual Lead</h3>
+            <div class="form-grid-2">
+              <div class="field"><label class="lbl">Full Name *</label><input type="text" id="newLeadName" /></div>
+              <div class="field"><label class="lbl">Email</label><input type="email" id="newLeadEmail" /></div>
+              <div class="field"><label class="lbl">Phone / WhatsApp</label><input type="text" id="newLeadPhone" /></div>
+              <div class="field"><label class="lbl">Company / Organization</label><input type="text" id="newLeadOrg" /></div>
+              <div class="field"><label class="lbl">Interest Area</label><input type="text" id="newLeadInterest" /></div>
+              <div class="field">
+                <label class="lbl">Assign Specialist</label>
+                <select id="newLeadSpec"></select>
+              </div>
+            </div>
+            <div class="field"><label class="lbl">Notes</label><textarea id="newLeadNotes" rows="2"></textarea></div>
+            <div style="display:flex; gap:8px;">
+              <button id="btnSaveNewLead" class="btn btn-primary btn-sm">Save Lead</button>
+              <button id="btnCancelNewLead" class="btn btn-outline btn-sm">Cancel</button>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <input type="text" id="leadSearch" class="search-box" placeholder="Search name, email, phone, company, or notes..." />
+            <select id="leadStatusFilter" style="width:auto;">
+              <option value="">All Statuses</option>
+            </select>
+            <select id="leadSpecFilter" style="width:auto;">
+              <option value="">All Specialists</option>
+            </select>
+            <label style="display:inline-flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
+              <input type="checkbox" id="leadOverdueFilter" style="width:auto;" /> Overdue Only
+            </label>
+            <button id="btnRefreshLeads" class="btn btn-outline btn-sm">Refresh</button>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Lead &amp; Contact</th>
+                  <th>Source &amp; Context</th>
+                  <th>Booking</th>
+                  <th>Status</th>
+                  <th>Specialist</th>
+                  <th>Notes &amp; Follow-Up</th>
+                </tr>
+              </thead>
+              <tbody id="leadsTableBody">
+                <tr><td colspan="6" style="text-align:center; color:var(--muted);">Loading leads...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: KNOWLEDGE BASE + TEST YOUR AGENT -->
+      <section id="tab-kb" class="tab-panel hidden">
+        <div class="split-2">
+          <div>
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">Train Your Knowledge Base</h2>
+              </div>
+              <div style="display:flex; gap:8px; margin-bottom:14px; flex-wrap:wrap;">
+                <button class="btn btn-navy btn-sm kb-mode-btn" data-mode="faq">Quick FAQ Card</button>
+                <button class="btn btn-outline btn-sm kb-mode-btn" data-mode="url">Import Website URL</button>
+                <button class="btn btn-outline btn-sm kb-mode-btn" data-mode="upload">Upload PDF / DOCX / TXT</button>
+              </div>
+
+              <!-- FAQ Mode -->
+              <div id="kbMode-faq" class="kb-mode-panel">
+                <div class="field">
+                  <label class="lbl">Topic / Question Title</label>
+                  <input type="text" id="faqTitle" placeholder="e.g., Pricing & Turnaround Time" />
+                </div>
+                <div class="field">
+                  <label class="lbl">Official Answer / Policy</label>
+                  <textarea id="faqContent" rows="4" placeholder="Write the exact facts the AI should answer with..."></textarea>
+                </div>
+                <button id="btnAddFaq" class="btn btn-primary btn-sm">Save FAQ Card</button>
+              </div>
+
+              <!-- URL Mode -->
+              <div id="kbMode-url" class="kb-mode-panel hidden">
+                <div class="field">
+                  <label class="lbl">Public Web Page URL</label>
+                  <input type="url" id="importUrlInput" placeholder="https://yourcompany.com/pricing" />
+                </div>
+                <div class="field">
+                  <label class="lbl">Optional Custom Title</label>
+                  <input type="text" id="importUrlTitle" placeholder="Leave blank to use page title" />
+                </div>
+                <button id="btnImportUrl" class="btn btn-primary btn-sm">Fetch &amp; Import Page</button>
+              </div>
+
+              <!-- Upload Mode -->
+              <div id="kbMode-upload" class="kb-mode-panel hidden">
+                <div class="field">
+                  <label class="lbl">Upload Brochure or Policy File (.pdf, .docx, .txt, .md)</label>
+                  <input type="file" id="uploadFileInput" accept=".pdf,.docx,.txt,.md,.csv" />
+                </div>
+                <div class="field">
+                  <label class="lbl">Optional Title</label>
+                  <input type="text" id="uploadFileTitle" placeholder="Leave blank to use filename" />
+                </div>
+                <button id="btnUploadDoc" class="btn btn-primary btn-sm">Upload &amp; Extract Text</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">Active Knowledge Items (<span id="kbCountLabel">0</span>)</h2>
+              </div>
+              <div id="kbList"></div>
+            </div>
+          </div>
+
+          <!-- Test Your Agent Mini Chatbox -->
+          <div class="test-chat-box">
+            <div class="test-chat-head">
+              <div>
+                <div style="font-weight:700; font-size:14px;">Test Your Agent Live</div>
+                <div style="font-size:11px; color:#CBD5E1;">Uses your live Knowledge Base &amp; Specialists right now</div>
+              </div>
+              <button id="btnResetTestChat" class="btn btn-outline btn-sm">Reset Chat</button>
+            </div>
+            <div id="testChatMsgs" class="test-chat-msgs">
+              <div class="msg-bubble msg-bot">Ask me anything after editing your Knowledge Base to verify what your visitors will see.</div>
+            </div>
+            <div class="test-chat-input">
+              <input type="text" id="testChatInput" placeholder="Ask a test question..." />
+              <button id="btnSendTestChat" class="btn btn-primary btn-sm">Send</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: TEAM & SPECIALISTS -->
+      <section id="tab-specialists" class="tab-panel hidden">
+        <div class="split-2">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Team &amp; Calendar Specialists</h2>
+            </div>
+            <div id="specialistsList"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 id="specFormTitle" class="card-title">Add New Specialist</h2>
+            </div>
+            <input type="hidden" id="editSpecId" value="" />
+            <div class="field"><label class="lbl">Full Name *</label><input type="text" id="specName" placeholder="e.g., Priya Sharma" /></div>
+            <div class="field"><label class="lbl">Role / Title</label><input type="text" id="specRole" placeholder="e.g., Pricing & Demo Specialist" /></div>
+            <div class="field"><label class="lbl">Routing Keywords (comma-separated)</label><input type="text" id="specKeywords" placeholder="pricing, demo, enterprise, villa, donor" /></div>
+            <div class="form-grid-2">
+              <div class="field"><label class="lbl">Email</label><input type="email" id="specEmail" placeholder="priya@company.com" /></div>
+              <div class="field"><label class="lbl">WhatsApp</label><input type="text" id="specWhatsapp" placeholder="+91..." /></div>
+            </div>
+            <div class="field"><label class="lbl">Google Calendar ID</label><input type="text" id="specCalId" value="primary" placeholder="primary or specialist@company.com" /></div>
+            <div class="form-grid-2">
+              <div class="field"><label class="lbl">Start Hour (IST 0-23)</label><input type="number" id="specStartHour" value="9" min="0" max="23" /></div>
+              <div class="field"><label class="lbl">End Hour (IST 1-24)</label><input type="number" id="specEndHour" value="18" min="1" max="24" /></div>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <button id="btnSaveSpec" class="btn btn-primary btn-sm">Save Specialist</button>
+              <button id="btnResetSpecForm" class="btn btn-outline btn-sm hidden">Cancel Edit</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: WIDGET SETUP & EMBED -->
+      <section id="tab-settings" class="tab-panel hidden">
+        <div class="split-2">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Widget Branding &amp; Behavior</h2>
+            </div>
+            <div class="field"><label class="lbl">Organization Name</label><input type="text" id="setName" /></div>
+            <div class="form-grid-2">
+              <div class="field"><label class="lbl">Widget Header Title</label><input type="text" id="setBrandTitle" /></div>
+              <div class="field"><label class="lbl">Widget Subtitle</label><input type="text" id="setBrandSubtitle" /></div>
+              <div class="field"><label class="lbl">Primary Color</label><input type="color" id="setPrimaryColor" value="#1A2B4C" /></div>
+              <div class="field"><label class="lbl">Accent Color</label><input type="color" id="setAccentColor" value="#00A896" /></div>
+            </div>
+            <div class="field"><label class="lbl">Welcome Message</label><textarea id="setWelcome" rows="2"></textarea></div>
+            <div class="field"><label class="lbl">Custom Agent Instructions (Optional)</label><textarea id="setPrompt" rows="3" placeholder="Additional tone or qualification rules for your organization..."></textarea></div>
+            <div class="form-grid-2">
+              <div class="field"><label class="lbl">Allowed Website Domains (comma-separated or *)</label><input type="text" id="setDomains" placeholder="yourdomain.com, www.yourdomain.com" /></div>
+              <div class="field"><label class="lbl">CRM / Pabbly Webhook URL</label><input type="url" id="setWebhook" placeholder="https://connect.pabbly.com/..." /></div>
+            </div>
+            <div class="field"><label class="lbl">Default Google Calendar ID</label><input type="text" id="setCalId" value="primary" /></div>
+            <div class="field">
+              <label class="lbl">Google Calendar OAuth JSON (<span id="setCredsStatus">Not configured</span>)</label>
+              <textarea id="setGoogleCreds" rows="3" placeholder="Paste token JSON only if updating Google Calendar credentials; existing credentials stay hidden for security."></textarea>
+            </div>
+            <button id="btnSaveSettings" class="btn btn-primary">Save Widget Settings</button>
+          </div>
+
+          <div>
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">1-Line Website Embed Code</h2>
+                <button id="btnCopyEmbed" class="btn btn-outline btn-sm">Copy Snippet</button>
+              </div>
+              <p style="font-size:13px; color:var(--muted); margin-top:0;">
+                Paste this before <code>&lt;/body&gt;</code> on WordPress, Hostinger, Shopify, or any HTML website:
+              </p>
+              <div id="embedSnippetBox" class="code-box"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h2 class="card-title">Standalone Ad &amp; QR Chat Link</h2>
+                <button id="btnCopyChatUrl" class="btn btn-outline btn-sm">Copy Link</button>
+              </div>
+              <p style="font-size:13px; color:var(--muted); margin-top:0;">
+                Use this link directly in Meta/Instagram "Click to Chat" ads, WhatsApp auto-replies, or printed QR codes:
+              </p>
+              <div id="standaloneUrlBox" class="code-box"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    (function () {
+      const API_BASE = window.location.origin;
+      const TOKEN_KEY = "nexa_portal_token";
+      let state = {
+        token: localStorage.getItem(TOKEN_KEY) || "",
+        client: null,
+        statuses: ["New", "Booked", "Follow-Up Needed", "Proposal Sent", "Won", "Lost"],
+        specialists: [],
+        kbItems: [],
+        leads: [],
+        testChatHistory: [],
+      };
+
+      const $ = (id) => document.getElementById(id);
+
+      function esc(val) {
+        return String(val == null ? "" : val)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function toast(msg) {
+        const el = $("toast");
+        el.textContent = msg;
+        el.classList.remove("hidden");
+        clearTimeout(el._t);
+        el._t = setTimeout(() => el.classList.add("hidden"), 2800);
+      }
+
+      function showAuthAlert(msg, type) {
+        const el = $("authAlert");
+        el.textContent = msg;
+        el.className = "alert " + (type === "err" ? "alert-err" : type === "ok" ? "alert-ok" : "alert-info");
+        el.classList.remove("hidden");
+      }
+
+      async function apiFetch(path, opts = {}) {
+        const headers = Object.assign({}, opts.headers || {});
+        if (state.token) headers["Authorization"] = "Bearer " + state.token;
+        if (opts.body && !(opts.body instanceof FormData) && !headers["Content-Type"]) {
+          headers["Content-Type"] = "application/json";
+        }
+        const res = await fetch(API_BASE + path, Object.assign({}, opts, { headers }));
+        if (res.status === 401) {
+          logout();
+          throw new Error("Session expired. Please sign in again.");
+        }
+        const contentType = res.headers.get("content-type") || "";
+        const data = contentType.includes("application/json") ? await res.json() : await res.text();
+        if (!res.ok) {
+          const detail = (data && data.detail) ? data.detail : ("Request failed (" + res.status + ")");
+          throw new Error(detail);
+        }
+        return data;
+      }
+
+      function logout() {
+        state.token = "";
+        localStorage.removeItem(TOKEN_KEY);
+        $("portalView").classList.add("hidden");
+        $("authView").classList.remove("hidden");
+        $("otpStep2").classList.add("hidden");
+        $("otpStep1").classList.remove("hidden");
+      }
+
+      // ---- AUTH FLOW ----
+      $("btnRequestOtp").addEventListener("click", async () => {
+        const email = $("authEmail").value.trim();
+        if (!email) return showAuthAlert("Please enter your work email.", "err");
+        $("btnRequestOtp").disabled = true;
+        try {
+          const data = await apiFetch("/api/auth/request-otp", {
+            method: "POST",
+            body: JSON.stringify({ email }),
+          });
+          $("otpStep1").classList.add("hidden");
+          $("otpStep2").classList.remove("hidden");
+          if (data.dev_otp) {
+            $("authCode").value = data.dev_otp;
+            showAuthAlert("Local dev mode OTP prefilled: " + data.dev_otp, "info");
+          } else {
+            showAuthAlert(data.message || "6-digit code sent to your email.", "ok");
+          }
+        } catch (err) {
+          showAuthAlert(err.message, "err");
+        } finally {
+          $("btnRequestOtp").disabled = false;
+        }
+      });
+
+      $("btnVerifyOtp").addEventListener("click", async () => {
+        const email = $("authEmail").value.trim();
+        const code = $("authCode").value.trim();
+        const org = $("authOrg").value.trim();
+        if (!code) return showAuthAlert("Enter the 6-digit verification code.", "err");
+        $("btnVerifyOtp").disabled = true;
+        try {
+          const data = await apiFetch("/api/auth/verify-otp", {
+            method: "POST",
+            body: JSON.stringify({ email, code, organization_name: org || null }),
+          });
+          state.token = data.access_token;
+          localStorage.setItem(TOKEN_KEY, state.token);
+          await initPortal();
+        } catch (err) {
+          showAuthAlert(err.message, "err");
+        } finally {
+          $("btnVerifyOtp").disabled = false;
+        }
+      });
+
+      $("btnBackEmail").addEventListener("click", () => {
+        $("otpStep2").classList.add("hidden");
+        $("otpStep1").classList.remove("hidden");
+        $("authAlert").classList.add("hidden");
+      });
+
+      $("btnLogout").addEventListener("click", logout);
+
+      // ---- TABS ----
+      document.querySelectorAll(".tab-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+          document.querySelectorAll(".tab-panel").forEach((p) => p.classList.add("hidden"));
+          btn.classList.add("active");
+          $("tab-" + btn.dataset.tab).classList.remove("hidden");
+        });
+      });
+
+      document.querySelectorAll(".kb-mode-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          document.querySelectorAll(".kb-mode-btn").forEach((b) => {
+            b.className = "btn btn-outline btn-sm kb-mode-btn";
+          });
+          btn.className = "btn btn-navy btn-sm kb-mode-btn";
+          document.querySelectorAll(".kb-mode-panel").forEach((p) => p.classList.add("hidden"));
+          $("kbMode-" + btn.dataset.mode).classList.remove("hidden");
+        });
+      });
+
+      // ---- OVERVIEW & DATA LOADERS ----
+      async function loadOverview() {
+        const data = await apiFetch("/api/portal/overview");
+        state.client = data.client;
+        const k = data.kpis;
+        $("hdrOrgName").textContent = data.client.name;
+        $("hdrEmail").textContent = data.client.owner_email || "";
+        const subStatus = data.client.subscription_status || "trial";
+        const trialDays = data.client.trial_days_left;
+        let badgeTxt = (data.client.plan_tier || "starter").toUpperCase();
+        if ((subStatus === "trial" || subStatus === "trialing") && trialDays !== null) badgeTxt += " • " + trialDays + "d Trial Left";
+        else badgeTxt += " • " + subStatus.toUpperCase();
+        $("hdrPlanBadge").textContent = badgeTxt;
+
+        $("hdrChatLink").href = API_BASE + "/c/" + encodeURIComponent(data.client.slug);
+        $("kpiLeads").textContent = k.leads_captured;
+        $("kpiBooked").textContent = k.auto_booked_demos;
+        $("kpiOverdue").textContent = k.overdue_followups;
+        $("kpiWon").textContent = k.closed_won;
+        $("kpiOverdueCard").classList.toggle("alert-overdue", k.overdue_followups > 0);
+      }
+
+      async function loadSpecialists() {
+        const data = await apiFetch("/api/portal/specialists");
+        state.specialists = data.specialists || [];
+        renderSpecialists();
+        populateSpecialistDropdowns();
+      }
+
+      function populateSpecialistDropdowns() {
+        const filterSel = $("leadSpecFilter");
+        const prevFilter = filterSel.value;
+        filterSel.innerHTML = '<option value="">All Specialists</option>' +
+          state.specialists.map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join("");
+        filterSel.value = prevFilter;
+
+        $("newLeadSpec").innerHTML = '<option value="">Unassigned</option>' +
+          state.specialists.map((s) => `<option value="${s.id}">${esc(s.name)} (${esc(s.role)})</option>`).join("");
+      }
+
+      async function loadLeads() {
+        const params = new URLSearchParams();
+        const search = $("leadSearch").value.trim();
+        const status = $("leadStatusFilter").value;
+        const specId = $("leadSpecFilter").value;
+        const overdueOnly = $("leadOverdueFilter").checked;
+        if (search) params.set("search", search);
+        if (status) params.set("status", status);
+        if (specId) params.set("specialist_id", specId);
+        if (overdueOnly) params.set("overdue_only", "true");
+
+        const qs = params.toString() ? "?" + params.toString() : "";
+        const data = await apiFetch("/api/portal/leads" + qs);
+        state.leads = data.leads || [];
+        if (data.statuses && data.statuses.length) {
+          state.statuses = data.statuses;
+          const prevStatus = $("leadStatusFilter").value;
+          $("leadStatusFilter").innerHTML = '<option value="">All Statuses</option>' +
+            state.statuses.map((st) => `<option value="${esc(st)}">${esc(st)}</option>`).join("");
+          $("leadStatusFilter").value = prevStatus;
+        }
+        renderLeads();
+      }
+
+      function renderLeads() {
+        const tbody = $("leadsTableBody");
+        if (!state.leads.length) {
+          tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--muted); padding:24px;">No leads match the current filters.</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = state.leads.map((l) => {
+          const overdueBadge = l.is_overdue ? '<span class="badge badge-danger" style="margin-left:6px;">Overdue</span>' : "";
+          const specOpts = '<option value="">Unassigned</option>' + state.specialists.map((s) =>
+            `<option value="${s.id}" ${s.id === l.assigned_specialist_id ? "selected" : ""}>${esc(s.name)}</option>`
+          ).join("");
+          const statusOpts = state.statuses.map((st) =>
+            `<option value="${esc(st)}" ${st === l.status ? "selected" : ""}>${esc(st)}</option>`
+          ).join("");
+          const meetHtml = l.meet_link
+            ? `<div style="margin-top:4px;"><a href="${esc(l.meet_link)}" target="_blank" style="color:var(--teal); font-weight:600;">Join Google Meet</a></div>`
+            : "";
+
+          return `
+            <tr data-lead-id="${l.id}">
+              <td>
+                <strong>${esc(l.name)}</strong>${overdueBadge}
+                <div style="color:var(--muted); font-size:12px;">${esc(l.email || "")}</div>
+                <div style="color:var(--muted); font-size:12px;">${esc(l.phone || "")}</div>
+              </td>
+              <td>
+                <span class="badge badge-light">${esc(l.source || "Chat")}</span>
+                <div style="margin-top:4px; font-weight:600;">${esc(l.institution || "")}</div>
+                <div style="font-size:12px; color:var(--muted);">${esc(l.ai_summary || l.interest_area || "")}</div>
+              </td>
+              <td>
+                <div>${esc(l.meeting_time || "—")}</div>
+                ${meetHtml}
+              </td>
+              <td>
+                <select class="lead-status-sel" data-id="${l.id}" style="min-width:135px;">${statusOpts}</select>
+              </td>
+              <td>
+                <select class="lead-spec-sel" data-id="${l.id}" style="min-width:130px;">${specOpts}</select>
+              </td>
+              <td style="min-width:210px;">
+                <textarea class="lead-notes-txt" data-id="${l.id}" rows="2" placeholder="Follow-up notes...">${esc(l.notes || "")}</textarea>
+                <div style="display:flex; justify-content:flex-end; margin-top:4px;">
+                  <button class="btn btn-outline btn-sm btn-save-lead-notes" data-id="${l.id}">Save Notes</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        }).join("");
+
+        tbody.querySelectorAll(".lead-status-sel").forEach((sel) => {
+          sel.addEventListener("change", async () => {
+            await patchLead(sel.dataset.id, { status: sel.value });
+          });
+        });
+
+        tbody.querySelectorAll(".lead-spec-sel").forEach((sel) => {
+          sel.addEventListener("change", async () => {
+            const payload = sel.value
+              ? { assigned_specialist_id: parseInt(sel.value, 10) }
+              : { clear_assigned_specialist: true };
+            await patchLead(sel.dataset.id, payload);
+          });
+        });
+
+        tbody.querySelectorAll(".btn-save-lead-notes").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const txt = tbody.querySelector(`.lead-notes-txt[data-id="${btn.dataset.id}"]`);
+            await patchLead(btn.dataset.id, { notes: txt ? txt.value : "" });
+          });
+        });
+      }
+
+      async function patchLead(leadId, payload) {
+        try {
+          await apiFetch("/api/portal/leads/" + leadId, {
+            method: "PATCH",
+            body: JSON.stringify(payload),
+          });
+          toast("Lead updated");
+          await Promise.all([loadOverview(), loadLeads()]);
+        } catch (err) {
+          toast("Error: " + err.message);
+        }
+      }
+
+      // ---- KNOWLEDGE BASE ----
+      async function loadKnowledge() {
+        const data = await apiFetch("/api/portal/knowledge");
+        state.kbItems = data.items || [];
+        renderKnowledge();
+      }
+
+      function renderKnowledge() {
+        $("kbCountLabel").textContent = state.kbItems.length;
+        const wrap = $("kbList");
+        if (!state.kbItems.length) {
+          wrap.innerHTML = '<div style="color:var(--muted); font-size:13px;">No custom Knowledge Base entries yet. Add an FAQ, import a URL, or upload a brochure above.</div>';
+          return;
+        }
+        wrap.innerHTML = state.kbItems.map((item) => `
+          <div class="kb-item" data-kb-id="${item.id}">
+            <div class="kb-item-head">
+              <div>
+                <span class="badge badge-light">${esc((item.source_type || "faq").toUpperCase())}</span>
+                <strong style="margin-left:6px; color:var(--navy);">${esc(item.title)}</strong>
+                ${item.source_url ? `<div style="font-size:11px; color:var(--muted); margin-top:2px;">${esc(item.source_url)}</div>` : ""}
+              </div>
+              <div style="display:flex; gap:6px;">
+                <button class="btn btn-outline btn-sm btn-kb-toggle" data-id="${item.id}" data-active="${item.is_active ? "1" : "0"}">${item.is_active ? "Disable" : "Enable"}</button>
+                <button class="btn btn-outline btn-sm btn-kb-edit" data-id="${item.id}">Edit</button>
+                <button class="btn btn-danger btn-sm btn-kb-del" data-id="${item.id}">Delete</button>
+              </div>
+            </div>
+            <div class="kb-snippet">${esc(item.content)}</div>
+          </div>
+        `).join("");
+
+        wrap.querySelectorAll(".btn-kb-toggle").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const nextState = btn.dataset.active !== "1";
+            await apiFetch("/api/portal/knowledge/" + btn.dataset.id, {
+              method: "PATCH",
+              body: JSON.stringify({ is_active: nextState }),
+            });
+            toast(nextState ? "KB item enabled" : "KB item paused");
+            await Promise.all([loadKnowledge(), loadOverview()]);
+          });
+        });
+
+        wrap.querySelectorAll(".btn-kb-edit").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const item = state.kbItems.find((i) => String(i.id) === String(btn.dataset.id));
+            if (!item) return;
+            const newContent = prompt("Edit knowledge content for: " + item.title, item.content);
+            if (newContent === null || !newContent.trim()) return;
+            await apiFetch("/api/portal/knowledge/" + item.id, {
+              method: "PATCH",
+              body: JSON.stringify({ content: newContent }),
+            });
+            toast("Knowledge item updated");
+            await loadKnowledge();
+          });
+        });
+
+        wrap.querySelectorAll(".btn-kb-del").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            if (!confirm("Delete this knowledge base entry?")) return;
+            await apiFetch("/api/portal/knowledge/" + btn.dataset.id, { method: "DELETE" });
+            toast("Knowledge item deleted");
+            await Promise.all([loadKnowledge(), loadOverview()]);
+          });
+        });
+      }
+
+      // ---- SPECIALISTS ----
+      function renderSpecialists() {
+        const wrap = $("specialistsList");
+        if (!state.specialists.length) {
+          wrap.innerHTML = '<div style="color:var(--muted); font-size:13px;">No specialists added yet. Add your first specialist on the right.</div>';
+          return;
+        }
+        wrap.innerHTML = state.specialists.map((s) => `
+          <div class="kb-item">
+            <div class="kb-item-head">
+              <div>
+                <strong>${esc(s.name)}</strong>
+                <span class="badge ${s.is_active ? "badge-ok" : "badge-light"}" style="margin-left:6px;">${s.is_active ? "Active" : "Paused"}</span>
+                <div style="font-size:12px; color:var(--muted);">${esc(s.role)} • Calendar: <code>${esc(s.calendar_id)}</code> (${s.available_start_hour}:00–${s.available_end_hour}:00 IST)</div>
+                ${s.keywords ? `<div style="font-size:12px; color:var(--navy); margin-top:4px;">Routes: ${esc(s.keywords)}</div>` : ""}
+              </div>
+              <div style="display:flex; gap:6px;">
+                <button class="btn btn-outline btn-sm btn-spec-edit" data-id="${s.id}">Edit</button>
+                <button class="btn btn-danger btn-sm btn-spec-del" data-id="${s.id}">Delete</button>
+              </div>
+            </div>
+          </div>
+        `).join("");
+
+        wrap.querySelectorAll(".btn-spec-edit").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const s = state.specialists.find((x) => String(x.id) === String(btn.dataset.id));
+            if (!s) return;
+            $("editSpecId").value = s.id;
+            $("specFormTitle").textContent = "Edit Specialist: " + s.name;
+            $("specName").value = s.name;
+            $("specRole").value = s.role || "";
+            $("specKeywords").value = s.keywords || "";
+            $("specEmail").value = s.email || "";
+            $("specWhatsapp").value = s.whatsapp || "";
+            $("specCalId").value = s.calendar_id || "primary";
+            $("specStartHour").value = s.available_start_hour;
+            $("specEndHour").value = s.available_end_hour;
+            $("btnResetSpecForm").classList.remove("hidden");
+          });
+        });
+
+        wrap.querySelectorAll(".btn-spec-del").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            if (!confirm("Delete this specialist?")) return;
+            await apiFetch("/api/portal/specialists/" + btn.dataset.id, { method: "DELETE" });
+            toast("Specialist removed");
+            await Promise.all([loadSpecialists(), loadLeads(), loadOverview()]);
+          });
+        });
+      }
+
+      function resetSpecForm() {
+        $("editSpecId").value = "";
+        $("specFormTitle").textContent = "Add New Specialist";
+        $("specName").value = "";
+        $("specRole").value = "";
+        $("specKeywords").value = "";
+        $("specEmail").value = "";
+        $("specWhatsapp").value = "";
+        $("specCalId").value = "primary";
+        $("specStartHour").value = 9;
+        $("specEndHour").value = 18;
+        $("btnResetSpecForm").classList.add("hidden");
+      }
+
+      // ---- SETTINGS & EMBED ----
+      async function loadSettings() {
+        const data = await apiFetch("/api/portal/settings");
+        const s = data.settings;
+        $("setName").value = s.name || "";
+        $("setBrandTitle").value = s.brand_title || "";
+        $("setBrandSubtitle").value = s.brand_subtitle || "";
+        $("setPrimaryColor").value = s.primary_color || "#1A2B4C";
+        $("setAccentColor").value = s.accent_color || "#00A896";
+        $("setWelcome").value = s.welcome_message || "";
+        $("setPrompt").value = s.custom_system_prompt || "";
+        $("setDomains").value = s.allowed_domains || "*";
+        $("setWebhook").value = s.crm_webhook_url || "";
+        $("setCalId").value = s.google_calendar_id || "primary";
+        $("setCredsStatus").textContent = s.has_google_credentials ? "Configured (hidden)" : "Using server default / not set";
+        $("setGoogleCreds").value = "";
+
+        const embedCode =
+`<link rel="stylesheet" href="${API_BASE}/widget.css">\n` +
+`<script src="${API_BASE}/widget.js" data-widget-key="${s.widget_key}" data-api-base="${API_BASE}" defer><\/script>`;
+        $("embedSnippetBox").textContent = embedCode;
+        $("standaloneUrlBox").textContent = API_BASE + "/c/" + s.slug;
+      }
+
+      // ---- EVENT HANDLERS ----
+      $("btnToggleAddLead").addEventListener("click", () => $("addLeadPanel").classList.toggle("hidden"));
+      $("btnCancelNewLead").addEventListener("click", () => $("addLeadPanel").classList.add("hidden"));
+      $("btnSaveNewLead").addEventListener("click", async () => {
+        const name = $("newLeadName").value.trim();
+        if (!name) return toast("Lead name is required");
+        try {
+          await apiFetch("/api/portal/leads", {
+            method: "POST",
+            body: JSON.stringify({
+              name,
+              email: $("newLeadEmail").value.trim() || null,
+              phone: $("newLeadPhone").value.trim() || null,
+              institution: $("newLeadOrg").value.trim() || null,
+              interest_area: $("newLeadInterest").value.trim() || null,
+              assigned_specialist_id: $("newLeadSpec").value ? parseInt($("newLeadSpec").value, 10) : null,
+              notes: $("newLeadNotes").value.trim() || null,
+              source: "Manual Entry",
+            }),
+          });
+          $("addLeadPanel").classList.add("hidden");
+          ["newLeadName", "newLeadEmail", "newLeadPhone", "newLeadOrg", "newLeadInterest", "newLeadNotes"].forEach((id) => $(id).value = "");
+          toast("Lead added");
+          await Promise.all([loadOverview(), loadLeads()]);
+        } catch (err) {
+          toast("Error: " + err.message);
+        }
+      });
+
+      $("btnRefreshLeads").addEventListener("click", loadLeads);
+      $("leadSearch").addEventListener("input", () => {
+        clearTimeout($("leadSearch")._t);
+        $("leadSearch")._t = setTimeout(loadLeads, 250);
+      });
+      $("leadStatusFilter").addEventListener("change", loadLeads);
+      $("leadSpecFilter").addEventListener("change", loadLeads);
+      $("leadOverdueFilter").addEventListener("change", loadLeads);
+
+      $("btnExportCsv").addEventListener("click", async () => {
+        try {
+          const csvText = await apiFetch("/api/portal/leads/export.csv");
+          const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url;
+          a.download = "nexa-leads.csv";
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          URL.revokeObjectURL(url);
+        } catch (err) {
+          toast("CSV export failed: " + err.message);
+        }
+      });
+
+      $("btnAddFaq").addEventListener("click", async () => {
+        const title = $("faqTitle").value.trim();
+        const content = $("faqContent").value.trim();
+        if (!title || !content) return toast("Title and Answer are required");
+        try {
+          await apiFetch("/api/portal/knowledge/faq", {
+            method: "POST",
+            body: JSON.stringify({ title, content }),
+          });
+          $("faqTitle").value = "";
+          $("faqContent").value = "";
+          toast("FAQ saved to Knowledge Base");
+          await Promise.all([loadKnowledge(), loadOverview()]);
+        } catch (err) {
+          toast("Error: " + err.message);
+        }
+      });
+
+      $("btnImportUrl").addEventListener("click", async () => {
+        const url = $("importUrlInput").value.trim();
+        if (!url) return toast("Please enter a public URL");
+        $("btnImportUrl").disabled = true;
+        try {
+          await apiFetch("/api/portal/knowledge/import-url", {
+            method: "POST",
+            body: JSON.stringify({ url, title: $("importUrlTitle").value.trim() || null }),
+          });
+          $("importUrlInput").value = "";
+          $("importUrlTitle").value = "";
+          toast("Website page imported!");
+          await Promise.all([loadKnowledge(), loadOverview()]);
+        } catch (err) {
+          toast("Import error: " + err.message);
+        } finally {
+          $("btnImportUrl").disabled = false;
+        }
+      });
+
+      $("btnUploadDoc").addEventListener("click", async () => {
+        const fileEl = $("uploadFileInput");
+        if (!fileEl.files || !fileEl.files[0]) return toast("Choose a .pdf, .docx, .txt, or .md file");
+        const fd = new FormData();
+        fd.append("file", fileEl.files[0]);
+        if ($("uploadFileTitle").value.trim()) fd.append("title", $("uploadFileTitle").value.trim());
+        $("btnUploadDoc").disabled = true;
+        try {
+          await apiFetch("/api/portal/knowledge/upload", { method: "POST", body: fd });
+          fileEl.value = "";
+          $("uploadFileTitle").value = "";
+          toast("Document uploaded and indexed!");
+          await Promise.all([loadKnowledge(), loadOverview()]);
+        } catch (err) {
+          toast("Upload error: " + err.message);
+        } finally {
+          $("btnUploadDoc").disabled = false;
+        }
+      });
+
+      // ---- TEST YOUR AGENT MINI CHAT ----
+      function appendTestMsg(role, text) {
+        const box = $("testChatMsgs");
+        const div = document.createElement("div");
+        div.className = "msg-bubble " + (role === "user" ? "msg-user" : "msg-bot");
+        if (role === "assistant") {
+          let html = esc(text).replace(
+            /\[(.*?)\]\(send:(.*?)\)/g,
+            '<button type="button" class="chat-time-btn" data-time="$2">$1</button>'
+          );
+          html = html.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>").replace(/\n/g, "<br>");
+          div.innerHTML = html;
+          div.querySelectorAll(".chat-time-btn").forEach((b) => {
+            b.addEventListener("click", () => {
+              b.disabled = true;
+              sendTestChatMessage(b.dataset.time);
+            });
+          });
+        } else {
+          div.textContent = text;
+        }
+        box.appendChild(div);
+        box.scrollTop = box.scrollHeight;
+      }
+
+      async function sendTestChatMessage(overrideText) {
+        const input = $("testChatInput");
+        const msg = (overrideText || input.value).trim();
+        if (!msg || !state.client) return;
+        if (!overrideText) input.value = "";
+        appendTestMsg("user", msg);
+        $("btnSendTestChat").disabled = true;
+
+        try {
+          const data = await apiFetch("/api/chat", {
+            method: "POST",
+            headers: { "x-widget-key": state.client.widget_key },
+            body: JSON.stringify({
+              message: msg,
+              history: state.testChatHistory,
+              widget_key: state.client.widget_key,
+            }),
+          });
+          const reply = data.reply || "No reply returned.";
+          state.testChatHistory.push({ role: "user", content: msg });
+          state.testChatHistory.push({ role: "assistant", content: reply });
+          appendTestMsg("assistant", reply);
+          await Promise.all([loadOverview(), loadLeads()]);
+        } catch (err) {
+          appendTestMsg("assistant", "Error: " + err.message);
+        } finally {
+          $("btnSendTestChat").disabled = false;
+        }
+      }
+
+      $("btnSendTestChat").addEventListener("click", () => sendTestChatMessage());
+      $("testChatInput").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") sendTestChatMessage();
+      });
+      $("btnResetTestChat").addEventListener("click", () => {
+        state.testChatHistory = [];
+        $("testChatMsgs").innerHTML = '<div class="msg-bubble msg-bot">Chat reset. Ask a new test question based on your updated Knowledge Base.</div>';
+      });
+
+      $("btnSaveSpec").addEventListener("click", async () => {
+        const name = $("specName").value.trim();
+        if (!name) return toast("Specialist name is required");
+        const editId = $("editSpecId").value;
+        const payload = {
+          name,
+          role: $("specRole").value.trim() || "Specialist",
+          keywords: $("specKeywords").value.trim(),
+          email: $("specEmail").value.trim(),
+          whatsapp: $("specWhatsapp").value.trim(),
+          calendar_id: $("specCalId").value.trim() || "primary",
+          available_start_hour: parseInt($("specStartHour").value || "9", 10),
+          available_end_hour: parseInt($("specEndHour").value || "18", 10),
+        };
+        try {
+          if (editId) {
+            await apiFetch("/api/portal/specialists/" + editId, {
+              method: "PATCH",
+              body: JSON.stringify(payload),
+            });
+            toast("Specialist updated");
+          } else {
+            await apiFetch("/api/portal/specialists", {
+              method: "POST",
+              body: JSON.stringify(payload),
+            });
+            toast("Specialist added");
+          }
+          resetSpecForm();
+          await Promise.all([loadSpecialists(), loadOverview()]);
+        } catch (err) {
+          toast("Error: " + err.message);
+        }
+      });
+      $("btnResetSpecForm").addEventListener("click", resetSpecForm);
+
+      $("btnSaveSettings").addEventListener("click", async () => {
+        const payload = {
+          name: $("setName").value.trim(),
+          brand_title: $("setBrandTitle").value.trim(),
+          brand_subtitle: $("setBrandSubtitle").value.trim(),
+          primary_color: $("setPrimaryColor").value,
+          accent_color: $("setAccentColor").value,
+          welcome_message: $("setWelcome").value.trim(),
+          custom_system_prompt: $("setPrompt").value.trim(),
+          allowed_domains: $("setDomains").value.trim() || "*",
+          crm_webhook_url: $("setWebhook").value.trim(),
+          google_calendar_id: $("setCalId").value.trim() || "primary",
+        };
+        const rawCreds = $("setGoogleCreds").value.trim();
+        if (rawCreds) payload.google_credentials_json = rawCreds;
+        try {
+          await apiFetch("/api/portal/settings", {
+            method: "PATCH",
+            body: JSON.stringify(payload),
+          });
+          toast("Widget settings saved");
+          await Promise.all([loadOverview(), loadSettings()]);
+        } catch (err) {
+          toast("Error: " + err.message);
+        }
+      });
+
+      $("btnCopyEmbed").addEventListener("click", () => {
+        navigator.clipboard.writeText($("embedSnippetBox").textContent);
+        toast("Embed code copied");
+      });
+      $("btnCopyChatUrl").addEventListener("click", () => {
+        navigator.clipboard.writeText($("standaloneUrlBox").textContent);
+        toast("Standalone chat link copied");
+      });
+
+      async function initPortal() {
+        $("authView").classList.add("hidden");
+        $("portalView").classList.remove("hidden");
+        await loadOverview();
+        await Promise.all([loadSpecialists(), loadLeads(), loadKnowledge(), loadSettings()]);
+      }
+
+      if (state.token) {
+        initPortal().catch(() => logout());
+      }
+    })();
+  </script>
+</body>
+</html>

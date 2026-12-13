@@ -1,5 +1,6 @@
 import os
 import re
+import html
 import json
 import uuid
 import base64
@@ -10,6 +11,7 @@ from typing import List, Optional, Dict, Any
 
 from fastapi import FastAPI, HTTPException, Depends, Request as FastAPIRequest
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse, FileResponse
 from pydantic import BaseModel
 import httpx
 from openai import AsyncOpenAI
@@ -1188,6 +1190,30 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+from portal_auth import build_auth_router
+from portal_api import build_portal_router
+
+auth_router, get_current_client = build_auth_router(
+    engine=engine,
+    Base=Base,
+    get_db=get_db,
+    ClientModel=ClientModel,
+    SpecialistModel=SpecialistModel,
+    is_sqlite=DATABASE_URL.startswith("sqlite"),
+)
+portal_router = build_portal_router(
+    get_db=get_db,
+    get_current_client=get_current_client,
+    ClientModel=ClientModel,
+    SpecialistModel=SpecialistModel,
+    KnowledgeItemModel=KnowledgeItemModel,
+    LeadModel=LeadModel,
+    ChatEventModel=ChatEventModel,
+    is_default_client_fn=lambda c: getattr(c, "widget_key", None) == DEFAULT_WIDGET_KEY,
+)
+app.include_router(auth_router)
+app.include_router(portal_router)
+
 class ChatMessage(BaseModel):
     role: str
     content: Optional[str] = None
@@ -1546,6 +1572,139 @@ async def chat_endpoint(
     except Exception as e:
         logger.exception("Error processing chat message")
         raise HTTPException(status_code=500, detail=f"LLM interaction failed: {str(e)}")
+
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+
+@app.get("/app", response_class=HTMLResponse)
+def serve_portal_app():
+    """Serves the Customer & Owner SaaS Dashboard UI."""
+    portal_path = os.path.join(BASE_DIR, "portal.html")
+    if not os.path.exists(portal_path):
+        raise HTTPException(status_code=404, detail="Portal UI not found.")
+    return FileResponse(portal_path, media_type="text/html; charset=utf-8")
+
+
+@app.get("/widget.js")
+def serve_widget_js():
+    """Serves the embeddable Nexa AI chat widget JavaScript."""
+    js_path = os.path.join(BASE_DIR, "widget.js")
+    if not os.path.exists(js_path):
+        raise HTTPException(status_code=404, detail="widget.js not found.")
+    return FileResponse(js_path, media_type="application/javascript; charset=utf-8")
+
+
+@app.get("/widget.css")
+def serve_widget_css():
+    """Serves the embeddable Nexa AI chat widget stylesheet."""
+    css_path = os.path.join(BASE_DIR, "widget.css")
+    if not os.path.exists(css_path):
+        raise HTTPException(status_code=404, detail="widget.css not found.")
+    return FileResponse(css_path, media_type="text/css; charset=utf-8")
+
+
+@app.get("/c/{slug}", response_class=HTMLResponse)
+def serve_standalone_chat(slug: str, db: Session = Depends(get_db)):
+    """Standalone mobile-friendly chat page for paid ads, WhatsApp links, and QR codes."""
+    tenant = db.query(ClientModel).filter(ClientModel.slug == slug).first()
+    if not tenant:
+        return HTMLResponse(
+            content="<html><body style='font-family:sans-serif;padding:40px;text-align:center;'>"
+                    "<h2>Assistant Not Found</h2><p>This chat link is invalid or no longer active.</p></body></html>",
+            status_code=404,
+        )
+
+    if not is_client_allowed(db, tenant):
+        return HTMLResponse(
+            content="<html><body style='font-family:sans-serif;padding:40px;text-align:center;'>"
+                    "<h2>Assistant Temporarily Unavailable</h2>"
+                    "<p>This workspace subscription or trial is currently inactive.</p></body></html>",
+            status_code=403,
+        )
+
+    safe_name = html.escape(tenant.name or "Nexa AI Helpdesk")
+    safe_title = html.escape(tenant.brand_title or f"{tenant.name} Helpdesk")
+    safe_subtitle = html.escape(tenant.brand_subtitle or "24/7 AI Assistant")
+    safe_key = html.escape(tenant.widget_key, quote=True)
+    primary = html.escape(tenant.primary_color or "#1A2B4C", quote=True)
+    accent = html.escape(tenant.accent_color or "#00A896", quote=True)
+
+    page_html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{safe_title} — Live Assistant</title>
+  <link rel="stylesheet" href="/widget.css" />
+  <style>
+    body {{
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: linear-gradient(145deg, {primary} 0%, #0F172A 100%);
+      color: #F8FAFC;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }}
+    .hero-card {{
+      max-width: 520px;
+      width: 100%;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 16px;
+      padding: 28px;
+      backdrop-filter: blur(8px);
+    }}
+    .pill {{
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: {accent};
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      margin-bottom: 12px;
+    }}
+    h1 {{ margin: 0 0 8px; font-size: 24px; }}
+    p {{ margin: 0 0 18px; color: #CBD5E1; line-height: 1.5; }}
+    .open-btn {{
+      background: {accent};
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 12px 18px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }}
+  </style>
+</head>
+<body>
+  <div class="hero-card">
+    <span class="pill">24/7 Live Desk</span>
+    <h1>{safe_title}</h1>
+    <p>{safe_subtitle} for <strong>{safe_name}</strong>. Ask questions or book a consultation slot instantly.</p>
+    <button class="open-btn" type="button" onclick="var t=document.getElementById('nexa-chat-trigger'); if(t) t.click();">Start Chat Now</button>
+  </div>
+  <script src="/widget.js" data-widget-key="{safe_key}" data-api-base="" defer></script>
+  <script>
+    window.addEventListener('load', function () {{
+      setTimeout(function () {{
+        var trigger = document.getElementById('nexa-chat-trigger');
+        var container = document.getElementById('nexa-chat-container');
+        if (trigger && container && !container.classList.contains('active')) {{
+          trigger.click();
+        }}
+      }}, 350);
+    }});
+  </script>
+</body>
+</html>"""
+    return HTMLResponse(content=page_html)
+
 
 if __name__ == "__main__":
     import uvicorn
