@@ -1,12 +1,14 @@
 import os
 import re
 import json
+import uuid
 import base64
 import logging
+from urllib.parse import urlparse
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Dict, Any
 
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends, Request as FastAPIRequest
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 import httpx
@@ -17,7 +19,7 @@ import dateutil.tz
 
 # Database (SQLAlchemy + PostgreSQL)
 import sqlalchemy
-from sqlalchemy import create_engine, Column, Integer, String, Boolean, DateTime, Text
+from sqlalchemy import create_engine, Column, Integer, String, Boolean, DateTime, Text, ForeignKey, text
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 
 # Google Calendar API & OAuth2
@@ -89,15 +91,77 @@ class ClientModel(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(255), nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
+    widget_key = Column(String(64), unique=True, index=True, nullable=True)
+    slug = Column(String(100), unique=True, index=True, nullable=True)
+    owner_email = Column(String(255), index=True, nullable=True)
+    brand_title = Column(String(255), nullable=True)
+    brand_subtitle = Column(String(255), nullable=True)
+    primary_color = Column(String(32), default="#1A2B4C", nullable=False)
+    accent_color = Column(String(32), default="#00A896", nullable=False)
+    welcome_message = Column(Text, nullable=True)
+    custom_system_prompt = Column(Text, nullable=True)
+    allowed_domains = Column(Text, nullable=True)
+    crm_webhook_url = Column(Text, nullable=True)
+    google_credentials_json = Column(Text, nullable=True)
+    google_calendar_id = Column(String(255), default="primary", nullable=False)
+    plan_tier = Column(String(50), default="starter", nullable=False)
+    subscription_status = Column(String(50), default="trialing", nullable=False)
+    trial_ends_at = Column(DateTime(timezone=True), nullable=True)
+    white_label = Column(Boolean, default=False, nullable=False)
+    ad_webhook_secret = Column(String(64), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class SpecialistModel(Base):
+    __tablename__ = "specialists"
+
+    id = Column(Integer, primary_key=True, index=True)
+    client_id = Column(Integer, ForeignKey("clients.id"), nullable=False, index=True)
+    name = Column(String(255), nullable=False)
+    role = Column(String(255), nullable=True)
+    keywords = Column(Text, nullable=True)
+    email = Column(String(255), nullable=True)
+    whatsapp = Column(String(64), nullable=True)
+    calendar_id = Column(String(255), default="primary", nullable=False)
+    google_credentials_json = Column(Text, nullable=True)
+    available_start_hour = Column(Integer, default=10, nullable=False)
+    available_end_hour = Column(Integer, default=18, nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class KnowledgeItemModel(Base):
+    __tablename__ = "knowledge_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    client_id = Column(Integer, ForeignKey("clients.id"), nullable=False, index=True)
+    source_type = Column(String(32), default="faq", nullable=False)
+    title = Column(String(255), nullable=False)
+    content = Column(Text, nullable=False)
+    source_url = Column(Text, nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
 
 class LeadModel(Base):
     __tablename__ = "leads"
 
     id = Column(Integer, primary_key=True, index=True)
+    client_id = Column(Integer, nullable=True, index=True)
     name = Column(String(255), nullable=True)
     email = Column(String(255), nullable=False, index=True)
+    phone = Column(String(64), nullable=True)
     institution = Column(String(255), nullable=True)
     interest_area = Column(Text, nullable=True)
+    source = Column(String(64), default="chat", nullable=False)
+    status = Column(String(50), default="New", nullable=False)
+    assigned_specialist_id = Column(Integer, nullable=True)
+    ai_summary = Column(Text, nullable=True)
+    notes = Column(Text, nullable=True)
+    meeting_time = Column(DateTime(timezone=True), nullable=True)
+    meet_link = Column(Text, nullable=True)
+    next_followup_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
 
@@ -105,6 +169,7 @@ class ChatEventModel(Base):
     __tablename__ = "chat_events"
 
     id = Column(Integer, primary_key=True, index=True)
+    client_id = Column(Integer, nullable=True, index=True)
     audience_type = Column(String(50), default="unknown", nullable=False)
     visitor_page = Column(String(255), nullable=True)
     lead_captured = Column(Boolean, default=False, nullable=False)
@@ -114,8 +179,157 @@ class ChatEventModel(Base):
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
 
-# Create tables on startup
-Base.metadata.create_all(bind=engine)
+DEFAULT_WIDGET_KEY = "nexabroad-main"
+DEFAULT_WELCOME_MESSAGE = (
+    "Hello! Welcome to Nexabroad. What kind of business or organization are you looking "
+    "to deploy a 24/7 AI Helpdesk or automation agent for?"
+)
+
+
+def run_schema_migrations() -> None:
+    """Safely adds any new multi-tenant columns to existing Neon/SQLite tables on startup."""
+    Base.metadata.create_all(bind=engine)
+    inspector = sqlalchemy.inspect(engine)
+
+    migrations: Dict[str, List[tuple]] = {
+        "clients": [
+            ("widget_key", "VARCHAR(64)"),
+            ("slug", "VARCHAR(100)"),
+            ("owner_email", "VARCHAR(255)"),
+            ("brand_title", "VARCHAR(255)"),
+            ("brand_subtitle", "VARCHAR(255)"),
+            ("primary_color", "VARCHAR(32) DEFAULT '#1A2B4C'"),
+            ("accent_color", "VARCHAR(32) DEFAULT '#00A896'"),
+            ("welcome_message", "TEXT"),
+            ("custom_system_prompt", "TEXT"),
+            ("allowed_domains", "TEXT"),
+            ("crm_webhook_url", "TEXT"),
+            ("google_credentials_json", "TEXT"),
+            ("google_calendar_id", "VARCHAR(255) DEFAULT 'primary'"),
+            ("plan_tier", "VARCHAR(50) DEFAULT 'starter'"),
+            ("subscription_status", "VARCHAR(50) DEFAULT 'trialing'"),
+            ("trial_ends_at", "TIMESTAMP WITH TIME ZONE" if not DATABASE_URL.startswith("sqlite") else "DATETIME"),
+            ("white_label", "BOOLEAN DEFAULT FALSE" if not DATABASE_URL.startswith("sqlite") else "BOOLEAN DEFAULT 0"),
+            ("ad_webhook_secret", "VARCHAR(64)"),
+            ("created_at", "TIMESTAMP WITH TIME ZONE" if not DATABASE_URL.startswith("sqlite") else "DATETIME"),
+        ],
+        "leads": [
+            ("client_id", "INTEGER"),
+            ("phone", "VARCHAR(64)"),
+            ("source", "VARCHAR(64) DEFAULT 'chat'"),
+            ("status", "VARCHAR(50) DEFAULT 'New'"),
+            ("assigned_specialist_id", "INTEGER"),
+            ("ai_summary", "TEXT"),
+            ("notes", "TEXT"),
+            ("meeting_time", "TIMESTAMP WITH TIME ZONE" if not DATABASE_URL.startswith("sqlite") else "DATETIME"),
+            ("meet_link", "TEXT"),
+            ("next_followup_at", "TIMESTAMP WITH TIME ZONE" if not DATABASE_URL.startswith("sqlite") else "DATETIME"),
+        ],
+        "chat_events": [
+            ("client_id", "INTEGER"),
+        ],
+    }
+
+    with engine.begin() as conn:
+        for table_name, columns in migrations.items():
+            if not inspector.has_table(table_name):
+                continue
+            existing_cols = {col["name"] for col in inspector.get_columns(table_name)}
+            for col_name, col_type in columns:
+                if col_name not in existing_cols:
+                    conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type}"))
+                    logger.info(f"Migrated {table_name}: added column '{col_name}'")
+
+        # Ensure indexes exist on PostgreSQL/SQLite safely
+        if not DATABASE_URL.startswith("sqlite"):
+            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_clients_widget_key ON clients (widget_key)"))
+            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_clients_slug ON clients (slug)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_leads_client_id ON leads (client_id)"))
+            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_chat_events_client_id ON chat_events (client_id)"))
+
+
+def ensure_default_client() -> None:
+    """Ensures Client #1 (Nexabroad) and its primary specialist exist, backfilling legacy rows."""
+    db = SessionLocal()
+    try:
+        default_client = db.query(ClientModel).filter(ClientModel.widget_key == DEFAULT_WIDGET_KEY).first()
+        if not default_client:
+            # Reuse legacy id=1 client if one existed without widget_key
+            legacy_one = db.query(ClientModel).filter(ClientModel.id == 1).first()
+            if legacy_one:
+                default_client = legacy_one
+                default_client.widget_key = DEFAULT_WIDGET_KEY
+                default_client.slug = default_client.slug or "nexabroad"
+                default_client.owner_email = default_client.owner_email or "sanjay@nexabroad.com"
+                default_client.brand_title = default_client.brand_title or "Nexa AI Solutions Advisor"
+                default_client.brand_subtitle = default_client.brand_subtitle or "Nexabroad AI Agent Specialist"
+                default_client.welcome_message = default_client.welcome_message or DEFAULT_WELCOME_MESSAGE
+                default_client.plan_tier = "internal"
+                default_client.subscription_status = "active"
+                default_client.is_active = True
+            else:
+                default_client = ClientModel(
+                    name="Nexabroad",
+                    is_active=True,
+                    widget_key=DEFAULT_WIDGET_KEY,
+                    slug="nexabroad",
+                    owner_email="sanjay@nexabroad.com",
+                    brand_title="Nexa AI Solutions Advisor",
+                    brand_subtitle="Nexabroad AI Agent Specialist",
+                    primary_color="#1A2B4C",
+                    accent_color="#00A896",
+                    welcome_message=DEFAULT_WELCOME_MESSAGE,
+                    google_calendar_id=GOOGLE_CALENDAR_ID,
+                    plan_tier="internal",
+                    subscription_status="active",
+                    white_label=False,
+                    ad_webhook_secret=uuid.uuid4().hex,
+                    created_at=datetime.now(timezone.utc),
+                )
+                db.add(default_client)
+            db.commit()
+            db.refresh(default_client)
+
+        # Ensure default specialist for Client #1
+        has_specialist = (
+            db.query(SpecialistModel)
+            .filter(SpecialistModel.client_id == default_client.id)
+            .first()
+        )
+        if not has_specialist:
+            db.add(
+                SpecialistModel(
+                    client_id=default_client.id,
+                    name="Sanjay Rai",
+                    role="Founder & Principal AI Advisor",
+                    keywords="demo, onboarding, consulting, pricing, enterprise, custom ai",
+                    email="sanjay@nexabroad.com",
+                    calendar_id=GOOGLE_CALENDAR_ID,
+                    available_start_hour=10,
+                    available_end_hour=18,
+                    is_active=True,
+                    created_at=datetime.now(timezone.utc),
+                )
+            )
+            db.commit()
+
+        # Backfill legacy NULL client_id rows to Client #1
+        db.query(LeadModel).filter(LeadModel.client_id.is_(None)).update(
+            {LeadModel.client_id: default_client.id}, synchronize_session=False
+        )
+        db.query(ChatEventModel).filter(ChatEventModel.client_id.is_(None)).update(
+            {ChatEventModel.client_id: default_client.id}, synchronize_session=False
+        )
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        logger.error(f"Failed ensuring default client setup: {exc}", exc_info=True)
+    finally:
+        db.close()
+
+
+run_schema_migrations()
+ensure_default_client()
 
 def get_db():
     db = SessionLocal()
@@ -125,15 +339,96 @@ def get_db():
         db.close()
 
 # ---------------------------------------------------------------------------
-# Google Calendar Service Helper
+# Multi-Tenant Resolution, Access Enforcement & Specialist Helpers
+# ---------------------------------------------------------------------------
+def resolve_client(db: Session, widget_key: Optional[str] = None) -> Optional[ClientModel]:
+    """Resolves a tenant by widget_key or slug, defaulting to Client #1 (nexabroad-main)."""
+    key = (widget_key or "").strip() or DEFAULT_WIDGET_KEY
+    client_row = (
+        db.query(ClientModel)
+        .filter((ClientModel.widget_key == key) | (ClientModel.slug == key))
+        .first()
+    )
+    if not client_row and key == DEFAULT_WIDGET_KEY:
+        ensure_default_client()
+        client_row = db.query(ClientModel).filter(ClientModel.widget_key == DEFAULT_WIDGET_KEY).first()
+    return client_row
+
+
+def is_client_allowed(db: Session, tenant: ClientModel) -> bool:
+    """Checks subscription & 14-day trial validity, auto-expiring overdue trials."""
+    if not tenant.is_active:
+        return False
+    if tenant.subscription_status in ("expired", "cancelled", "paused"):
+        return False
+    if tenant.subscription_status == "trialing" and tenant.trial_ends_at:
+        trial_end = tenant.trial_ends_at
+        if trial_end.tzinfo is None:
+            trial_end = trial_end.replace(tzinfo=timezone.utc)
+        if trial_end <= datetime.now(timezone.utc):
+            tenant.subscription_status = "expired"
+            tenant.is_active = False
+            db.commit()
+            logger.info(f"Auto-expired trial for tenant ID {tenant.id} ({tenant.name}).")
+            return False
+    return True
+
+
+def is_origin_allowed(tenant: ClientModel, http_request: FastAPIRequest) -> bool:
+    """Validates Origin/Referer host against tenant.allowed_domains if configured."""
+    raw_domains = (tenant.allowed_domains or "").strip()
+    if not raw_domains:
+        return True
+
+    origin_header = (
+        http_request.headers.get("origin")
+        or http_request.headers.get("referer")
+        or ""
+    ).strip()
+    if not origin_header:
+        return True
+
+    host = (urlparse(origin_header).hostname or "").lower()
+    if not host or host in ("localhost", "127.0.0.1"):
+        return True
+
+    allowed = [d.strip().lower().lstrip("*.") for d in raw_domains.split(",") if d.strip()]
+    return any(host == dom or host.endswith(f".{dom}") for dom in allowed)
+
+
+def resolve_specialist(
+    db: Session,
+    tenant: ClientModel,
+    specialist_name: Optional[str] = None,
+) -> Optional[SpecialistModel]:
+    """Finds the best matching active specialist for a tenant (or first active specialist)."""
+    active_specs = (
+        db.query(SpecialistModel)
+        .filter(SpecialistModel.client_id == tenant.id, SpecialistModel.is_active.is_(True))
+        .order_by(SpecialistModel.id.asc())
+        .all()
+    )
+    if not active_specs:
+        return None
+    if specialist_name:
+        target = specialist_name.strip().lower()
+        for spec in active_specs:
+            if target in spec.name.lower() or spec.name.lower() in target:
+                return spec
+    return active_specs[0]
+
+
+# ---------------------------------------------------------------------------
+# Google Calendar Service Helper (Tenant & Specialist Aware)
 # ---------------------------------------------------------------------------
 SCOPES = ["https://www.googleapis.com/auth/calendar"]
 IST_TZ = dateutil.tz.gettz("Asia/Kolkata")
 
 
-def _format_slot_entry(slot_dt_ist: datetime) -> Dict[str, str]:
+def _format_slot_entry(slot_dt_ist: datetime, specialist_label: Optional[str] = None) -> Dict[str, str]:
     """Formats an IST datetime into label, send_markdown, and strict ISO string."""
-    label = slot_dt_ist.strftime("%A, %b %d at %I:%M %p IST").replace(" 0", " ")
+    base_label = slot_dt_ist.strftime("%A, %b %d at %I:%M %p IST").replace(" 0", " ")
+    label = f"{base_label} with {specialist_label}" if specialist_label else base_label
     return {
         "label": label,
         "send_markdown": f"[{label}](send:Book {label})",
@@ -141,24 +436,26 @@ def _format_slot_entry(slot_dt_ist: datetime) -> Dict[str, str]:
     }
 
 
-def get_calendar_service():
+def get_calendar_service(raw_credentials_json: Optional[str] = None, allow_global_fallback: bool = True):
     """
-    Constructs an authenticated Google Calendar API client using
-    GOOGLE_CREDENTIALS_JSON (OAuth2 User Credentials token JSON containing refresh_token).
-    Supports either raw JSON string or base64-encoded string.
+    Constructs an authenticated Google Calendar API client from either a tenant/specialist
+    OAuth token JSON or (for Client #1 only) the global GOOGLE_CREDENTIALS_JSON env var.
     """
-    if not GOOGLE_CREDENTIALS_JSON:
-        logger.warning("GOOGLE_CREDENTIALS_JSON not configured.")
+    cred_source = (raw_credentials_json or "").strip()
+    if not cred_source and allow_global_fallback:
+        cred_source = GOOGLE_CREDENTIALS_JSON.strip()
+
+    if not cred_source:
+        logger.warning("Google Calendar credentials not configured for this tenant/specialist.")
         return None
 
-    raw_token_str = GOOGLE_CREDENTIALS_JSON.strip()
+    raw_token_str = cred_source
     try:
-        # Check if base64 encoded
         if not raw_token_str.startswith("{"):
             raw_token_str = base64.b64decode(raw_token_str).decode("utf-8")
         token_info = json.loads(raw_token_str)
     except Exception as e:
-        logger.error(f"Failed to parse GOOGLE_CREDENTIALS_JSON: {e}")
+        logger.error(f"Failed to parse Google OAuth credentials JSON: {e}")
         return None
 
     creds = Credentials.from_authorized_user_info(token_info, SCOPES)
@@ -176,58 +473,92 @@ def get_calendar_service():
     return build("calendar", "v3", credentials=creds, cache_discovery=False)
 
 
-def check_calendar_availability_sync(days_ahead: int = 3) -> Dict[str, Any]:
+def _pick_calendar_credentials_and_id(
+    tenant: Optional[ClientModel] = None,
+    specialist: Optional[SpecialistModel] = None,
+) -> tuple:
+    """Returns (service, calendar_id, start_hour, end_hour, owner_email, org_name)."""
+    is_default_tenant = tenant is None or tenant.widget_key == DEFAULT_WIDGET_KEY
+    raw_creds = None
+    cal_id = GOOGLE_CALENDAR_ID
+    start_hour = 10
+    end_hour = 18
+    owner_email = "sanjay@nexabroad.com"
+    org_name = "Nexabroad"
+
+    if tenant:
+        org_name = tenant.name
+        owner_email = tenant.owner_email or owner_email
+        raw_creds = tenant.google_credentials_json or raw_creds
+        if tenant.google_calendar_id:
+            cal_id = tenant.google_calendar_id.strip().lower() or "primary"
+
+    if specialist:
+        raw_creds = specialist.google_credentials_json or raw_creds
+        if specialist.calendar_id:
+            cal_id = specialist.calendar_id.strip().lower() or "primary"
+        start_hour = max(0, min(22, specialist.available_start_hour or 10))
+        end_hour = max(start_hour + 1, min(23, specialist.available_end_hour or 18))
+
+    service = get_calendar_service(raw_credentials_json=raw_creds, allow_global_fallback=is_default_tenant)
+    return service, cal_id, start_hour, end_hour, owner_email, org_name
+
+
+def check_calendar_availability_sync(
+    days_ahead: int = 3,
+    tenant: Optional[ClientModel] = None,
+    specialist: Optional[SpecialistModel] = None,
+    show_specialist_in_slot: bool = False,
+) -> Dict[str, Any]:
     """
-    Finds open 30-minute slots between 10:00 AM and 6:00 PM IST over the next `days_ahead` days.
-    Returns pre-formatted IST labels, send: markdown strings, and exact ISO 8601 timestamps.
+    Finds open 30-minute slots in IST over the next `days_ahead` days for the resolved tenant/specialist.
     """
     now_ist = datetime.now(IST_TZ)
-    service = get_calendar_service()
+    service, cal_id, start_hour, end_hour, owner_email, _ = _pick_calendar_credentials_and_id(tenant, specialist)
     if not service:
         logger.error("Google Calendar service unavailable in check_calendar_availability_sync.")
         return {
             "status": "error",
             "message": (
                 "Live Google Calendar access is currently unavailable. Do NOT invent or show fake time slots. "
-                "Confirm the lead's details are saved and let them know Sanjay Rai (sanjay@nexabroad.com) will send a calendar link shortly."
+                f"Confirm the lead's details are saved and let them know the team ({owner_email}) will send a calendar link shortly."
             ),
             "open_slots": [],
         }
 
     now_utc = now_ist.astimezone(timezone.utc)
     time_min = now_utc.isoformat()
-    time_max = (now_utc + timedelta(days=days_ahead + 1)).isoformat()
+    time_max = (now_utc + timedelta(days=max(days_ahead, 7) + 1)).isoformat()
 
     try:
         freebusy_body = {
             "timeMin": time_min,
             "timeMax": time_max,
             "timeZone": "Asia/Kolkata",
-            "items": [{"id": GOOGLE_CALENDAR_ID}],
+            "items": [{"id": cal_id}],
         }
         freebusy_res = service.freebusy().query(body=freebusy_body).execute()
-        busy_spans = freebusy_res.get("calendars", {}).get(GOOGLE_CALENDAR_ID, {}).get("busy", [])
+        busy_spans = freebusy_res.get("calendars", {}).get(cal_id, {}).get("busy", [])
 
         busy_ranges = [
             (dateutil.parser.isoparse(b["start"]), dateutil.parser.isoparse(b["end"]))
             for b in busy_spans
         ]
 
-        # Scan 30-minute intervals during 10:00 - 18:00 IST (skip Sundays); extend to 7 days if sparse
+        spec_label = specialist.name.split()[0] if (show_specialist_in_slot and specialist and specialist.name) else None
         scan_days = max(days_ahead, 7)
         available_slots = []
         for day_offset in range(0, scan_days + 1):
             target_day = (now_ist + timedelta(days=day_offset)).date()
             if target_day.weekday() == 6:
                 continue
-            for hour in range(10, 18):
+            for hour in range(start_hour, end_hour):
                 for minute in (0, 30):
                     slot_start_ist = datetime(
                         target_day.year, target_day.month, target_day.day,
                         hour, minute, tzinfo=IST_TZ
                     )
                     slot_end_ist = slot_start_ist + timedelta(minutes=30)
-                    # Require at least 1 hour notice from current time
                     if slot_start_ist <= now_ist + timedelta(hours=1):
                         continue
 
@@ -236,7 +567,7 @@ def check_calendar_availability_sync(days_ahead: int = 3) -> Dict[str, Any]:
                         for b_start, b_end in busy_ranges
                     )
                     if not is_busy:
-                        available_slots.append(_format_slot_entry(slot_start_ist))
+                        available_slots.append(_format_slot_entry(slot_start_ist, spec_label))
                         if len(available_slots) >= 6:
                             break
                 if len(available_slots) >= 6:
@@ -248,6 +579,7 @@ def check_calendar_availability_sync(days_ahead: int = 3) -> Dict[str, Any]:
 
         return {
             "status": "success",
+            "specialist": specialist.name if specialist else None,
             "instruction": "Present at most 3 slots to the user using exact send_markdown format.",
             "open_slots": available_slots if available_slots else [],
         }
@@ -256,18 +588,24 @@ def check_calendar_availability_sync(days_ahead: int = 3) -> Dict[str, Any]:
         return {"status": "error", "message": str(exc)}
 
 
-def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, Any]:
+def book_meeting_sync(
+    name: str,
+    email: str,
+    start_time_iso: str,
+    tenant: Optional[ClientModel] = None,
+    specialist: Optional[SpecialistModel] = None,
+    ai_summary: Optional[str] = None,
+) -> Dict[str, Any]:
     """
-    Schedules a 30-minute demo on Google Calendar with attendee details.
-    Parses start_time_iso using datetime.fromisoformat() (with natural-language fallback),
-    adds 30 minutes for end_time, formats both as strict UTC ISO 8601 strings,
-    sets timeZone to 'Asia/Kolkata', and logs any Google API error.
+    Schedules a 30-minute meeting on the tenant/specialist's Google Calendar with attendee details.
     """
-    service = get_calendar_service()
+    service, cal_id, _, _, owner_email, org_name = _pick_calendar_credentials_and_id(tenant, specialist)
 
     # 1. Parse start_time_iso and compute strict UTC ISO 8601 strings
     try:
         clean_iso = re.sub(r"^book\s+", "", (start_time_iso or "").strip(), flags=re.IGNORECASE)
+        # Strip optional trailing " with <Specialist>" from multi-specialist slot labels
+        clean_iso = re.sub(r"\s+with\s+.+$", "", clean_iso, flags=re.IGNORECASE).strip()
         if clean_iso.endswith("Z"):
             clean_iso = clean_iso[:-1] + "+00:00"
 
@@ -292,7 +630,7 @@ def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, A
         end_iso_utc = end_dt_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
 
         logger.info(
-            f"Scheduling demo for {name} ({email}): "
+            f"Scheduling demo for {name} ({email}) on calendar '{cal_id}': "
             f"start={start_iso_utc}, end={end_iso_utc}"
         )
     except Exception as e:
@@ -305,15 +643,20 @@ def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, A
             "status": "error",
             "message": (
                 "Google Calendar is temporarily disconnected, so the meeting could not be added automatically. "
-                "Confirm their details are saved and state that Sanjay Rai (sanjay@nexabroad.com) will personally send a calendar link."
+                f"Confirm their details are saved and state that {owner_email} will personally send a calendar link."
             ),
         }
 
     # 2. Insert event into Google Calendar with strict UTC ISO strings and Asia/Kolkata timeZone
     try:
+        spec_note = f" with {specialist.name}" if specialist else ""
+        summary_block = f"\n\nAI Qualification Summary:\n{ai_summary}" if ai_summary else ""
         event: Dict[str, Any] = {
-            "summary": f"Nexabroad Solution Demo: {name}",
-            "description": f"Nexabroad Executive Demo with {name} ({email})\nScheduled via Nexa Corporate Triage Agent.",
+            "summary": f"{org_name} Solution Demo{spec_note}: {name}",
+            "description": (
+                f"{org_name} Consultation / Demo with {name} ({email})\n"
+                f"Scheduled via Nexa AI Helpdesk.{summary_block}"
+            ),
             "start": {
                 "dateTime": start_iso_utc,
                 "timeZone": "Asia/Kolkata",
@@ -329,13 +672,18 @@ def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, A
                 }
             },
         }
+        attendees = []
         if email and "@" in email:
-            event["attendees"] = [{"email": email.strip()}]
+            attendees.append({"email": email.strip()})
+        if specialist and specialist.email and "@" in specialist.email and specialist.email.lower() != (email or "").lower():
+            attendees.append({"email": specialist.email.strip()})
+        if attendees:
+            event["attendees"] = attendees
 
-        logger.info(f"Sending Google Calendar insert request: calendarId={GOOGLE_CALENDAR_ID}, body={json.dumps(event)}")
+        logger.info(f"Sending Google Calendar insert request: calendarId={cal_id}, body={json.dumps(event)}")
 
         created_event = service.events().insert(
-            calendarId=GOOGLE_CALENDAR_ID,
+            calendarId=cal_id,
             body=event,
             conferenceDataVersion=1,
         ).execute()
@@ -347,6 +695,9 @@ def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, A
             "event_link": created_event.get("htmlLink"),
             "meet_link": created_event.get("hangoutLink", ""),
             "start_time": start_iso_utc,
+            "start_dt_utc": start_dt_utc,
+            "specialist_id": specialist.id if specialist else None,
+            "specialist_name": specialist.name if specialist else None,
         }
     except Exception as exc:
         error_details = str(exc)
@@ -361,22 +712,37 @@ def book_meeting_sync(name: str, email: str, start_time_iso: str) -> Dict[str, A
 # ---------------------------------------------------------------------------
 # Lead Capture Database & CRM Webhook
 # ---------------------------------------------------------------------------
-async def save_lead(lead_data: Dict[str, Any], db: Session) -> bool:
+async def save_lead(
+    lead_data: Dict[str, Any],
+    db: Session,
+    client_id: Optional[int] = None,
+    crm_webhook_url: Optional[str] = None,
+) -> Optional[LeadModel]:
     email = (lead_data.get("work_email") or lead_data.get("email") or "").strip()
     if not email:
-        return False
+        return None
 
     name = lead_data.get("full_name") or lead_data.get("name")
+    phone = lead_data.get("phone")
     institution = lead_data.get("institution_name") or lead_data.get("institution")
     interest_area = lead_data.get("interest_area")
+    source = lead_data.get("source") or "chat"
+    status = lead_data.get("status") or "New"
+    ai_summary = lead_data.get("ai_summary")
+
+    if client_id is None:
+        default_c = resolve_client(db, DEFAULT_WIDGET_KEY)
+        client_id = default_c.id if default_c else 1
 
     is_duplicate_recent = False
+    lead_record: Optional[LeadModel] = None
     try:
-        # 1. Deduplicate rapid repeat captures for the same contact within 10 minutes
+        # 1. Deduplicate rapid repeat captures for the same tenant & contact within 10 minutes
         recent_cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
         existing = (
             db.query(LeadModel)
             .filter(
+                LeadModel.client_id == client_id,
                 sqlalchemy.func.lower(LeadModel.email) == email.lower(),
                 LeadModel.created_at >= recent_cutoff,
             )
@@ -387,40 +753,104 @@ async def save_lead(lead_data: Dict[str, Any], db: Session) -> bool:
             is_duplicate_recent = True
             if name and not existing.name:
                 existing.name = name
+            if phone and not existing.phone:
+                existing.phone = phone
             if institution and not existing.institution:
                 existing.institution = institution
+            if ai_summary:
+                existing.ai_summary = ai_summary
             if interest_area and (not existing.interest_area or interest_area not in existing.interest_area):
                 existing.interest_area = (
                     f"{existing.interest_area} | {interest_area}" if existing.interest_area else interest_area
                 )
             db.commit()
-            logger.info(f"Updated existing recent lead ID {existing.id} ({email}) in PostgreSQL.")
+            lead_record = existing
+            logger.info(f"Updated existing recent lead ID {existing.id} ({email}) for client {client_id}.")
         else:
             lead_record = LeadModel(
+                client_id=client_id,
                 name=name,
                 email=email,
+                phone=phone,
                 institution=institution,
                 interest_area=interest_area,
+                source=source,
+                status=status,
+                ai_summary=ai_summary,
                 created_at=datetime.now(timezone.utc),
             )
             db.add(lead_record)
             db.commit()
             db.refresh(lead_record)
-            logger.info(f"Persisted lead ID {lead_record.id} ({email}) to PostgreSQL.")
+            logger.info(f"Persisted lead ID {lead_record.id} ({email}) for client {client_id}.")
     except Exception as db_exc:
         db.rollback()
         logger.error(f"Failed to persist lead to database: {db_exc}")
 
-    # 2. Dispatch to CRM Webhook if configured (skip redundant rapid duplicates)
-    if CRM_WEBHOOK_URL and not is_duplicate_recent:
+    # 2. Dispatch to CRM Webhook if configured (tenant override or global for Client #1)
+    webhook_target = (crm_webhook_url or "").strip() or (CRM_WEBHOOK_URL if client_id == 1 else "")
+    if webhook_target and not is_duplicate_recent:
         try:
             async with httpx.AsyncClient(timeout=5.0) as http_client:
-                await http_client.post(CRM_WEBHOOK_URL, json=lead_data)
+                await http_client.post(webhook_target, json=lead_data)
                 logger.info("Dispatched lead payload to CRM Webhook.")
         except Exception as webhook_exc:
             logger.error(f"Failed posting lead to CRM webhook: {webhook_exc}")
 
-    return True
+    return lead_record
+
+
+def update_lead_after_booking(
+    db: Session,
+    tenant: ClientModel,
+    name: str,
+    email: Optional[str],
+    booking_result: Dict[str, Any],
+    ai_summary: Optional[str] = None,
+) -> None:
+    """Marks matching lead as Booked (or creates one) with specialist, Meet link, and meeting time."""
+    if not email:
+        return
+    try:
+        lead = (
+            db.query(LeadModel)
+            .filter(
+                LeadModel.client_id == tenant.id,
+                sqlalchemy.func.lower(LeadModel.email) == email.strip().lower(),
+            )
+            .order_by(LeadModel.created_at.desc())
+            .first()
+        )
+        if not lead:
+            lead = LeadModel(
+                client_id=tenant.id,
+                name=name,
+                email=email.strip(),
+                source="chat_demo_booked",
+                status="Booked",
+                created_at=datetime.now(timezone.utc),
+            )
+            db.add(lead)
+        else:
+            lead.status = "Booked"
+            if lead.source == "chat":
+                lead.source = "chat_demo_booked"
+            if name and not lead.name:
+                lead.name = name
+
+        if booking_result.get("specialist_id"):
+            lead.assigned_specialist_id = booking_result["specialist_id"]
+        if booking_result.get("start_dt_utc"):
+            lead.meeting_time = booking_result["start_dt_utc"]
+        if booking_result.get("meet_link") or booking_result.get("event_link"):
+            lead.meet_link = booking_result.get("meet_link") or booking_result.get("event_link")
+        if ai_summary:
+            lead.ai_summary = ai_summary
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        logger.warning(f"Failed to update lead booking details: {exc}")
+
 
 # ---------------------------------------------------------------------------
 # OpenAI Tools Schema
@@ -430,15 +860,17 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "capture_lead",
-            "description": "Saves qualified lead information into the Nexabroad database and CRM.",
+            "description": "Saves qualified lead information into the database and CRM.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "full_name": {"type": "string", "description": "Visitor's full name"},
                     "work_email": {"type": "string", "description": "Visitor's work email address"},
-                    "institution_name": {"type": "string", "description": "Consultancy or School institution name"},
-                    "interest_area": {"type": "string", "description": "Identified bottleneck or focus area (e.g. SOP Studio, Country Match, Teacher Training)"},
-                    "is_high_value": {"type": "boolean", "description": "True if user requests full institutional consulting, multi-branch, or enterprise solution"}
+                    "phone": {"type": "string", "description": "Visitor's phone or WhatsApp number if provided"},
+                    "institution_name": {"type": "string", "description": "Company, consultancy, clinic, NGO, or school name"},
+                    "interest_area": {"type": "string", "description": "Identified bottleneck or product interest"},
+                    "ai_summary": {"type": "string", "description": "Concise 1-2 line summary of the visitor's requirements"},
+                    "is_high_value": {"type": "boolean", "description": "True if user requests full consulting, multi-branch, or enterprise solution"}
                 },
                 "required": ["work_email"]
             }
@@ -448,7 +880,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "check_calendar_availability",
-            "description": "Checks open 30-minute slots in the calendar over the next 3 business days for a demo.",
+            "description": "Checks open 30-minute slots in the calendar over the next few business days for a demo or consultation.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -456,6 +888,10 @@ TOOLS = [
                         "type": "integer",
                         "description": "Number of days ahead to scan (default 3)",
                         "default": 3
+                    },
+                    "specialist_name": {
+                        "type": "string",
+                        "description": "Optional name of the matching specialist when multiple team members exist"
                     }
                 }
             }
@@ -465,7 +901,7 @@ TOOLS = [
         "type": "function",
         "function": {
             "name": "book_meeting",
-            "description": "Books a 30-minute demonstration meeting directly into Sanjay Rai's Google Calendar. When a user selects or confirms a time slot, pass the exact ISO 8601 string in start_time_iso.",
+            "description": "Books a 30-minute meeting directly into the assigned specialist's Google Calendar. Pass the exact ISO 8601 string in start_time_iso.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -474,6 +910,14 @@ TOOLS = [
                     "start_time_iso": {
                         "type": "string",
                         "description": "The exact ISO 8601 timestamp for the meeting start time (e.g., '2026-11-30T15:30:00+05:30' or '2026-11-30T10:00:00Z')."
+                    },
+                    "specialist_name": {
+                        "type": "string",
+                        "description": "Optional name of the specialist for this meeting"
+                    },
+                    "ai_summary": {
+                        "type": "string",
+                        "description": "Concise 1-2 line summary of the visitor's requirements to attach to the calendar invite"
                     }
                 },
                 "required": ["name", "email", "start_time_iso"]
@@ -575,14 +1019,78 @@ def get_knowledge_base_content() -> str:
     return "No custom knowledge base file found. Refer to standard Nexabroad product catalog."
 
 
-def build_system_prompt() -> str:
-    """Builds the comprehensive system prompt injected with current IST time and latest knowledge base."""
-    kb_content = get_knowledge_base_content()
+def get_tenant_knowledge_text(db: Optional[Session], tenant: Optional[ClientModel]) -> str:
+    """Combines active PostgreSQL KnowledgeItemModel rows (and file KB for Client #1)."""
+    sections: List[str] = []
+
+    is_default = tenant is None or tenant.widget_key == DEFAULT_WIDGET_KEY
+    if is_default:
+        sections.append(get_knowledge_base_content())
+
+    if db and tenant:
+        items = (
+            db.query(KnowledgeItemModel)
+            .filter(KnowledgeItemModel.client_id == tenant.id, KnowledgeItemModel.is_active.is_(True))
+            .order_by(KnowledgeItemModel.id.asc())
+            .all()
+        )
+        for item in items:
+            tag = item.source_type.upper()
+            sections.append(f"[{tag}] {item.title}:\n{item.content}")
+
+    return "\n\n".join(s for s in sections if s).strip() or "No knowledge base entries configured yet."
+
+
+def get_tenant_specialists_block(db: Optional[Session], tenant: Optional[ClientModel]) -> str:
+    """Formats active specialist routing rules for the AI prompt."""
+    if not db or not tenant:
+        return ""
+    specs = (
+        db.query(SpecialistModel)
+        .filter(SpecialistModel.client_id == tenant.id, SpecialistModel.is_active.is_(True))
+        .order_by(SpecialistModel.id.asc())
+        .all()
+    )
+    if not specs:
+        return ""
+    lines = []
+    for s in specs:
+        kw = f" | Handles: {s.keywords}" if s.keywords else ""
+        role = f" ({s.role})" if s.role else ""
+        lines.append(f"- {s.name}{role}{kw} | Hours: {s.available_start_hour}:00-{s.available_end_hour}:00 IST")
+    return "\n### TEAM & SPECIALIST ROUTING:\n" + "\n".join(lines) + (
+        "\nWhen checking availability or booking, pass the matching `specialist_name` if the visitor's intent fits one of the specialists above."
+    )
+
+
+def build_system_prompt(db: Optional[Session] = None, tenant: Optional[ClientModel] = None) -> str:
+    """Builds the system prompt injected with current IST time, tenant specialist roster, and KB."""
+    kb_content = get_tenant_knowledge_text(db, tenant)
+    specialists_block = get_tenant_specialists_block(db, tenant)
     now_ist = datetime.now(IST_TZ).strftime("%A, %B %d, %Y at %I:%M %p IST")
-    return f"""{BASE_SYSTEM_PROMPT}
+
+    is_default = tenant is None or tenant.widget_key == DEFAULT_WIDGET_KEY
+    if is_default and not (tenant and tenant.custom_system_prompt):
+        core_prompt = BASE_SYSTEM_PROMPT
+    else:
+        org_name = tenant.name if tenant else "our organization"
+        custom_rules = (tenant.custom_system_prompt or "").strip() if tenant else ""
+        custom_block = f"\n### ORGANIZATION INSTRUCTIONS:\n{custom_rules}\n" if custom_rules else ""
+        core_prompt = f"""You are the AI Helpdesk & Lead Qualification Assistant for **{org_name}**.
+You speak warmly, concisely (2–4 crisp lines per reply), and ask one clear question at a time.
+{custom_block}
+### CONVERSATION RULES:
+1. Answer pricing, product, and service questions strictly using ONLY the Knowledge Base below. Never invent pricing, policies, or guarantees. If something isn't covered, politely say the team will follow up and ask for their email or WhatsApp.
+2. Qualify the visitor's requirement, ask for their Full Name and Email (or WhatsApp), and call `capture_lead` immediately when contact details are shared (including an `ai_summary`).
+3. When the visitor wants to book a call/demo/consultation, call `check_calendar_availability` (passing `specialist_name` if applicable) and offer at most 3 clickable slots formatted strictly as `[Slot Label](send:Book Slot Label)`—never numbered lists or raw ISO strings.
+4. When the visitor clicks a slot, convert it to strict ISO 8601 (`YYYY-MM-DDTHH:MM:SS+05:30`) using the Current Date & Time below and call `book_meeting` with `ai_summary`.
+"""
+
+    return f"""{core_prompt}
 
 ### CURRENT DATE & TIME:
 {now_ist}
+{specialists_block}
 
 ### NEXABROAD KNOWLEDGE BASE:
 {kb_content}
@@ -689,11 +1197,36 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     message: str
     history: List[ChatMessage] = []
+    widget_key: Optional[str] = DEFAULT_WIDGET_KEY
 
 class ChatResponse(BaseModel):
     reply: str
     lead_captured: bool = False
     meeting_booked: bool = False
+
+
+@app.get("/api/widget-config/{widget_key}")
+def get_widget_config(widget_key: str, db: Session = Depends(get_db)):
+    """Returns dynamic widget branding & active status for the embedded widget.js."""
+    tenant = resolve_client(db, widget_key)
+    if not tenant:
+        return {"active": False, "reason": "not_found"}
+
+    if not is_client_allowed(db, tenant):
+        return {"active": False, "reason": "subscription_inactive"}
+
+    return {
+        "active": True,
+        "widget_key": tenant.widget_key,
+        "slug": tenant.slug,
+        "name": tenant.name,
+        "brand_title": tenant.brand_title or f"{tenant.name} Helpdesk",
+        "brand_subtitle": tenant.brand_subtitle or "24/7 AI Assistant",
+        "primary_color": tenant.primary_color or "#1A2B4C",
+        "accent_color": tenant.accent_color or "#00A896",
+        "welcome_message": tenant.welcome_message or f"Hello! Welcome to {tenant.name}. How can I help you today?",
+        "white_label": bool(tenant.white_label),
+    }
 
 @app.get("/health")
 def health_check(db: Session = Depends(get_db)):
@@ -727,6 +1260,7 @@ def _detect_audience_type(message: str, history: List[ChatMessage]) -> str:
 
 def _record_chat_event(
     db: Session,
+    client_id: Optional[int],
     audience_type: str,
     visitor_page: Optional[str],
     lead_captured: bool,
@@ -743,6 +1277,7 @@ def _record_chat_event(
         )
         cleaned_preview = VISITOR_PAGE_PATTERN.sub("", user_message or "").strip()[:250]
         event = ChatEventModel(
+            client_id=client_id,
             audience_type=audience_type,
             visitor_page=visitor_page[:250] if visitor_page else None,
             lead_captured=lead_captured,
@@ -759,17 +1294,27 @@ def _record_chat_event(
 
 
 @app.get("/api/kpis")
-def get_weekly_kpis(days: int = 7, db: Session = Depends(get_db)):
-    """Returns weekly Nexa performance KPIs from PostgreSQL."""
+def get_weekly_kpis(days: int = 7, widget_key: Optional[str] = None, db: Session = Depends(get_db)):
+    """Returns weekly Nexa performance KPIs from PostgreSQL (optionally filtered by widget_key)."""
     since = datetime.now(timezone.utc) - timedelta(days=days)
-    events = db.query(ChatEventModel).filter(ChatEventModel.created_at >= since).all()
+    event_query = db.query(ChatEventModel).filter(ChatEventModel.created_at >= since)
+    lead_query = db.query(LeadModel).filter(LeadModel.created_at >= since)
+
+    if widget_key:
+        tenant = resolve_client(db, widget_key)
+        if not tenant:
+            raise HTTPException(status_code=404, detail="Widget client not found.")
+        event_query = event_query.filter(ChatEventModel.client_id == tenant.id)
+        lead_query = lead_query.filter(LeadModel.client_id == tenant.id)
+
+    events = event_query.all()
     total_turns = len(events)
     qualified_turns = sum(
         1
         for e in events
         if e.audience_type in ("real_estate", "healthcare", "ngo", "k12_school", "consultancy", "general_b2b")
     )
-    leads_captured_count = db.query(LeadModel).filter(LeadModel.created_at >= since).count()
+    leads_captured_count = lead_query.count()
     meetings_booked_count = sum(1 for e in events if e.meeting_booked)
     fallback_count = sum(1 for e in events if e.fallback_triggered)
 
@@ -785,17 +1330,37 @@ def get_weekly_kpis(days: int = 7, db: Session = Depends(get_db)):
         "fallback_rate_pct": round((fallback_count / total_turns) * 100, 1) if total_turns else 0.0,
     }
 
+
 @app.post("/api/chat", response_model=ChatResponse)
-async def chat_endpoint(request: ChatRequest, db: Session = Depends(get_db)):
+async def chat_endpoint(
+    request: ChatRequest,
+    http_request: FastAPIRequest,
+    db: Session = Depends(get_db),
+):
     if not OPENAI_API_KEY:
         raise HTTPException(status_code=500, detail="OPENAI_API_KEY is not configured.")
 
+    tenant = resolve_client(db, request.widget_key)
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Invalid widget_key.")
+    if not is_client_allowed(db, tenant):
+        raise HTTPException(status_code=403, detail="Subscription inactive or 14-day trial expired.")
+    if not is_origin_allowed(tenant, http_request):
+        raise HTTPException(status_code=403, detail="Origin domain not authorized for this widget_key.")
+
+    active_specialists = (
+        db.query(SpecialistModel)
+        .filter(SpecialistModel.client_id == tenant.id, SpecialistModel.is_active.is_(True))
+        .all()
+    )
+    multi_specialist = len(active_specialists) > 1
+
     visitor_page = extract_visitor_page(request.message)
     if visitor_page:
-        logger.info(f"Chat initiated/continued from page: {visitor_page}")
+        logger.info(f"Chat initiated/continued from page: {visitor_page} (tenant={tenant.widget_key})")
 
-    # Dynamically inject latest knowledge base & current IST time into system prompt
-    current_system_prompt = build_system_prompt()
+    # Dynamically inject latest tenant knowledge base, specialists, & current IST time into system prompt
+    current_system_prompt = build_system_prompt(db, tenant)
     messages: List[Dict[str, Any]] = [{"role": "system", "content": current_system_prompt}]
     for msg in request.history:
         messages.append(msg.model_dump(exclude_none=True))
@@ -842,13 +1407,14 @@ async def chat_endpoint(request: ChatRequest, db: Session = Depends(get_db)):
                 "work_email": contact_val,
                 "institution_name": org_val or None,
                 "interest_area": interest_summary,
+                "ai_summary": f"Submitted Express Activation for {plan_val}",
                 "plan": plan_val,
                 "website": website_val,
                 "visitor_page": visitor_page,
-                "source": "b2b_express_activation_modal",
+                "source": "express_activation",
                 "is_high_value": True,
             }
-            await save_lead(activation_lead, db)
+            await save_lead(activation_lead, db, client_id=tenant.id, crm_webhook_url=tenant.crm_webhook_url)
             lead_captured = True
             logger.info(f"Express Activation lead logged: {org_val} ({plan_val})")
 
@@ -907,21 +1473,38 @@ async def chat_endpoint(request: ChatRequest, db: Session = Depends(get_db)):
                 fn_args = json.loads(tool_call.function.arguments or "{}")
 
                 if fn_name == "capture_lead":
-                    await save_lead(fn_args, db)
+                    await save_lead(fn_args, db, client_id=tenant.id, crm_webhook_url=tenant.crm_webhook_url)
                     lead_captured = True
                     result_payload = {"status": "success", "message": "Lead saved successfully."}
 
                 elif fn_name == "check_calendar_availability":
                     days = fn_args.get("days_ahead", 3)
-                    result_payload = check_calendar_availability_sync(days_ahead=days)
+                    spec = resolve_specialist(db, tenant, fn_args.get("specialist_name"))
+                    result_payload = check_calendar_availability_sync(
+                        days_ahead=days,
+                        tenant=tenant,
+                        specialist=spec,
+                        show_specialist_in_slot=multi_specialist,
+                    )
 
                 elif fn_name == "book_meeting":
                     name = fn_args.get("name", "Client")
                     email = fn_args.get("email")
                     start_time = fn_args.get("start_time_iso") or fn_args.get("start_time")
-                    result_payload = book_meeting_sync(name=name, email=email, start_time_iso=start_time)
+                    spec = resolve_specialist(db, tenant, fn_args.get("specialist_name"))
+                    ai_summary = fn_args.get("ai_summary")
+                    result_payload = book_meeting_sync(
+                        name=name,
+                        email=email,
+                        start_time_iso=start_time,
+                        tenant=tenant,
+                        specialist=spec,
+                        ai_summary=ai_summary,
+                    )
                     if result_payload.get("status") == "success":
                         meeting_booked = True
+                        update_lead_after_booking(db, tenant, name, email, result_payload, ai_summary=ai_summary)
+                        result_payload.pop("start_dt_utc", None)
                 else:
                     result_payload = {"status": "error", "message": f"Unknown tool: {fn_name}"}
 
@@ -945,6 +1528,7 @@ async def chat_endpoint(request: ChatRequest, db: Session = Depends(get_db)):
         audience_type = _detect_audience_type(request.message, request.history)
         _record_chat_event(
             db=db,
+            client_id=tenant.id,
             audience_type=audience_type,
             visitor_page=visitor_page,
             lead_captured=lead_captured,

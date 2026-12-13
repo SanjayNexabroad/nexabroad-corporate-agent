@@ -1,17 +1,33 @@
 (function () {
   "use strict";
 
-  // Production Render API endpoint
-  const API_URL = "https://nexabroad-agent-api.onrender.com/api/chat";
+  // Capture script attributes at load time (document.currentScript is null inside async callbacks)
+  const currentScript = document.currentScript;
+  const DEFAULT_API_BASE = "https://nexabroad-agent-api.onrender.com";
+  const API_BASE =
+    (currentScript && currentScript.getAttribute("data-api-base")) || DEFAULT_API_BASE;
+  const WIDGET_KEY =
+    (currentScript && currentScript.getAttribute("data-widget-key")) || "nexabroad-main";
+  const HAS_EXPLICIT_KEY = Boolean(currentScript && currentScript.getAttribute("data-widget-key"));
+  const API_URL = `${API_BASE.replace(/\/+$/, "")}/api/chat`;
+  const CONFIG_URL = `${API_BASE.replace(/\/+$/, "")}/api/widget-config/${encodeURIComponent(WIDGET_KEY)}`;
 
   // Message conversation state
   const chatHistory = [];
   let isOpen = false;
   let isAwaitingResponse = false;
 
-  // Initial welcome message from Nexa
-  const WELCOME_MESSAGE =
-    "Hello! Welcome to Nexabroad. What kind of business or organization are you looking to deploy a 24/7 AI Helpdesk or automation agent for?";
+  // Dynamic widget config (defaults to Nexabroad)
+  let widgetConfig = {
+    active: true,
+    brand_title: "Nexa AI Solutions Advisor",
+    brand_subtitle: "Nexabroad AI Agent Specialist",
+    primary_color: "#1A2B4C",
+    accent_color: "#00A896",
+    welcome_message:
+      "Hello! Welcome to Nexabroad. What kind of business or organization are you looking to deploy a 24/7 AI Helpdesk or automation agent for?",
+    white_label: false,
+  };
 
   // Global references
   let messagesContainer = null;
@@ -36,6 +52,7 @@
       const payload = {
         message: userText,
         history: chatHistory,
+        widget_key: WIDGET_KEY,
       };
 
       const response = await fetch(API_URL, {
@@ -157,14 +174,45 @@
     sendMessage(timeValue);
   });
 
-  function init() {
+  async function init() {
+    // Fetch tenant config when an explicit data-widget-key is configured
+    if (HAS_EXPLICIT_KEY) {
+      try {
+        const res = await fetch(CONFIG_URL);
+        if (res.ok) {
+          const remoteCfg = await res.json();
+          if (remoteCfg.active === false) {
+            // Silently hide widget when trial expired or subscription inactive
+            return;
+          }
+          widgetConfig = Object.assign({}, widgetConfig, remoteCfg);
+        }
+      } catch (err) {
+        console.warn("Nexabroad Widget Config fallback:", err);
+      }
+    }
+
+    // Apply tenant theme colors cleanly
+    if (widgetConfig.primary_color) {
+      document.documentElement.style.setProperty("--nexa-navy", widgetConfig.primary_color);
+    }
+    if (widgetConfig.accent_color) {
+      document.documentElement.style.setProperty("--nexa-teal", widgetConfig.accent_color);
+      document.documentElement.style.setProperty("--nexa-teal-hover", widgetConfig.accent_color);
+    }
+
+    const avatarLetter = (widgetConfig.brand_title || "N").trim().charAt(0).toUpperCase() || "N";
+    const badgeMarkup = widgetConfig.white_label
+      ? ""
+      : `<div class="nexa-badge">⚡ Powered by a <span>Nexabroad AI Agent</span></div>`;
+
     // 1. Build and inject HTML elements into DOM
     const widgetWrapper = document.createElement("div");
     widgetWrapper.id = "nexa-widget-root";
 
     widgetWrapper.innerHTML = `
       <!-- Floating Trigger Button -->
-      <button id="nexa-chat-trigger" aria-label="Open Nexabroad Chat">
+      <button id="nexa-chat-trigger" aria-label="Open Chat">
         <svg id="nexa-icon-open" viewBox="0 0 24 24">
           <path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H6l-2 2V4h16v12z"/>
         </svg>
@@ -178,10 +226,10 @@
         <!-- Header -->
         <div class="nexa-header">
           <div class="nexa-header-info">
-            <div class="nexa-avatar">N</div>
+            <div class="nexa-avatar">${avatarLetter}</div>
             <div class="nexa-header-titles">
-              <h4>Nexa AI Solutions Advisor</h4>
-              <p>Nexabroad AI Agent Specialist</p>
+              <h4>${widgetConfig.brand_title}</h4>
+              <p>${widgetConfig.brand_subtitle}</p>
             </div>
           </div>
           <button class="nexa-close-btn" id="nexa-close-btn" aria-label="Close Chat">
@@ -212,9 +260,7 @@
         </form>
 
         <!-- Powered By Badge -->
-        <div class="nexa-badge">
-          ⚡ Powered by a <span>Nexabroad AI Agent</span>
-        </div>
+        ${badgeMarkup}
       </div>
     `;
 
@@ -241,7 +287,7 @@
 
         // Render initial greeting if empty
         if (messagesContainer.children.length === 0) {
-          addMessage("assistant", WELCOME_MESSAGE);
+          addMessage("assistant", widgetConfig.welcome_message);
         }
       } else {
         chatContainer.classList.remove("active");
